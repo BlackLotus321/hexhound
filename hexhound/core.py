@@ -1,0 +1,248 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Runs the modules and works out the risk."""
+import hashlib
+import io
+import json
+import time
+import zipfile
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from . import VERSION, android, detectors, i18n, java, shortcut
+from .i18n import HexHoundError
+
+MAX_SIZE = 100 * 1024 * 1024
+MAX_INNER_SIZE = 200 * 1024 * 1024
+MAX_INNER_FILES = 2000
+MAX_DEPTH = 3
+RISKS = ["low", "medium", "high"]
+POINTS = {"info": 0, "low": 1, "medium": 3, "high": 5, "critical": 10}
+
+# Files that hold other files, and the module that must be on to look inside.
+CONTAINERS = {"zip": "zip", "apk": "apk", "jar": "jar", "ooxml": "office", "odf": "office"}
+APPS = ("apk", "jar")
+
+# To add a module, write its function in detectors.py or in a file of its own, add it here
+# and describe it in i18n.py as "module.<name>".
+MODULES = {
+    "type": detectors.check_type,
+    "yara": detectors.check_yara,
+    "office": detectors.check_office,
+    "pdf": detectors.check_pdf,
+    "pe": detectors.check_pe,
+    "lnk": shortcut.check_shortcut,
+    "apk": android.check_apk,
+    "jar": java.check_jar,
+    "zip": detectors.check_zip,
+    "reputation": detectors.check_reputation,
+}
+
+
+@dataclass
+class ModuleRun:
+    module: str
+    state: str  # ok | na | off | error
+    findings: int
+    seconds: float
+    note: str = ""
+
+
+@dataclass
+class Report:
+    path: str
+    size: int
+    file_type: str
+    md5: str
+    sha256: str
+    date: str
+    runs: dict = field(default_factory=dict)  # module name -> ModuleRun
+    findings: list = field(default_factory=list)
+    risk: str = "low"
+    score: int = 0
+    seconds: float = 0.0
+    inner_files: int = 0
+    partial: bool = False  # something inside could not be read
+
+    @property
+    def incomplete(self):
+        return self.partial or any(run.state == "error" for run in self.runs.values())
+
+    def to_dict(self):
+        """Keys and ids never change; only the texts follow the current language."""
+        findings = []
+        for f in self.findings:
+            title, detail, advice = f.texts()
+            findings.append({"id": f.key, "module": f.module, "severity": f.severity, "title": title,
+                             "detail": detail, "advice": advice, "mitre": f.mitre, "inside": f.location})
+        return {
+            "hexhound": VERSION, "language": i18n.get_language(), "path": self.path, "size": self.size,
+            "type": self.file_type, "md5": self.md5, "sha256": self.sha256, "date": self.date,
+            "risk": self.risk, "score": self.score, "incomplete": self.incomplete,
+            "seconds": round(self.seconds, 3), "inner_files": self.inner_files, "findings": findings,
+            "modules": [{"module": r.module, "state": r.state, "findings": r.findings,
+                         "seconds": round(r.seconds, 3), "note": r.note} for r in self.runs.values()],
+        }
+
+
+def list_files(target, recursive=False):
+    if target.is_file():
+        return [target]
+    if target.is_dir():
+        candidates = target.rglob("*") if recursive else target.glob("*")
+        # Symbolic links are skipped: they may point outside the folder.
+        return sorted(f for f in candidates if f.is_file() and not f.is_symlink())
+    raise HexHoundError("error.not_found", path=target)
+
+
+def rate(findings):
+    score = sum(POINTS[f.severity] for f in findings)
+    if score >= 8:
+        return score, "high"
+    if score >= 3:
+        return score, "medium"
+    return score, "low"
+
+
+@dataclass
+class Budget:
+    """Shared by a whole analysis, so that nested archives cannot exhaust the computer."""
+    files: int = MAX_INNER_FILES
+    size: int = MAX_INNER_SIZE
+
+
+def _run_modules(sample, report, selected, online, location):
+    """Runs the modules on one file and returns its findings."""
+    found = []
+    for name, check in MODULES.items():
+        if selected is not None and name not in selected:
+            continue
+        # Inner hashes are not looked up, to avoid hundreds of requests for one archive.
+        if name == "reputation" and location:
+            continue
+        run = report.runs.setdefault(name, ModuleRun(name, "na", 0, 0.0))
+        if name == "reputation" and not online:
+            run.state = "off"
+            continue
+        start = time.perf_counter()
+        try:
+            findings = check(sample)
+            if findings is not None and run.state != "error":
+                run.state = "ok"
+        except Exception as e:  # a malformed file must not stop the analysis
+            findings = []
+            note = str(e) if isinstance(e, HexHoundError) else f"{type(e).__name__}: {e}"
+            run.state = "error"
+            run.note = run.note or (f"{location}: " if location else "") + note[:200]
+        for finding in findings or []:
+            if location and finding.key == "type.entropy":
+                continue
+            finding.location = location
+            found.append(finding)
+            run.findings += 1
+        run.seconds += time.perf_counter() - start
+    report.partial = report.partial or sample.partial
+    return found
+
+
+def _is_covered(name, kind):
+    """Files inside an app that its own module already reads, or that hold no code."""
+    if name.rstrip("/").endswith(".class"):
+        return True
+    return kind == "apk" and (name.endswith((".arsc", ".xml")) or name.startswith("META-INF/")
+                              or (name.startswith("res/") and not name.startswith("res/raw/")))
+
+
+def _inner_files(data, kind, budget, report):
+    """Yields (name, content) from an archive in memory. Nothing is written to disk."""
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except Exception:
+        report.partial = True
+        return
+    with archive:
+        for entry in archive.infolist():
+            if kind in APPS:
+                entry.flag_bits &= ~1  # a false password: the system runs the app anyway
+            if entry.is_dir() or entry.flag_bits & 1 or _is_covered(entry.filename, kind):
+                continue  # the zip module reports passwords
+            if budget.files <= 0 or budget.size <= 0:
+                report.partial = True
+                return
+            budget.files -= 1
+            try:
+                with archive.open(entry) as f:
+                    content = f.read(budget.size + 1)
+            except Exception:  # damaged entry or unsupported compression
+                report.partial = True
+                continue
+            if len(content) > budget.size:
+                budget.size = 0
+                report.partial = True
+                return
+            budget.size -= len(content)
+            yield entry.filename, content
+
+
+def _inspect(sample, report, selected, online, budget, location="", depth=0):
+    """Analyzes a file and, if it is an archive, what is inside it."""
+    found = _run_modules(sample, report, selected, online, location)
+    kind, _ = detectors.identify(sample.data)
+    is_document = kind in ("ooxml", "odf")
+    if kind in CONTAINERS and (selected is None or CONTAINERS[kind] in selected):
+        # Apps are full of names such as index.html.js, which are normal there.
+        inner_selected = set(MODULES if selected is None else selected) - {"type"} if kind in APPS else selected
+        if depth >= MAX_DEPTH:
+            report.partial = True
+        else:
+            for name, content in _inner_files(sample.data, kind, budget, report):
+                inner_location = f"{location} > {name}" if location else name
+                inner_kind, _ = detectors.identify(content)
+                if is_document:
+                    # The office module already reads the normal parts of a document.
+                    if inner_kind not in ("pe", "elf", "lnk", "zip", "apk", "jar", "ooxml", "odf", "pdf"):
+                        continue
+                    if inner_kind in ("pe", "elf", "lnk", "apk", "jar"):
+                        found.append(detectors.Finding("high", "office", "office.embedded_program",
+                                                       mitre="T1204.002", location=inner_location))
+                        report.runs["office"].findings += 1
+                report.inner_files += 1
+                inner = detectors.Sample(name.replace("\\", "/").split("/")[-1], content, "")
+                _inspect(inner, report, inner_selected, online, budget, inner_location, depth + 1)
+
+    report.findings += found
+    # The riskiest file decides: many harmless files must not add up to a high risk.
+    score, risk = rate(found)
+    if score > report.score:
+        report.score, report.risk = score, risk
+
+
+def analyze(path, selected=None, online=False):
+    path = Path(path)
+    if not path.is_file():
+        raise HexHoundError("error.not_regular")
+    if path.stat().st_size > MAX_SIZE:
+        raise HexHoundError("error.too_big", limit=MAX_SIZE // 1024 // 1024)
+
+    start = time.perf_counter()
+    data = path.read_bytes()
+    report = Report(
+        path=str(path),
+        size=len(data),
+        file_type=detectors.identify(data)[1],
+        md5=hashlib.md5(data, usedforsecurity=False).hexdigest(),
+        sha256=hashlib.sha256(data).hexdigest(),
+        date=datetime.now().astimezone().isoformat(timespec="seconds"),
+    )
+    _inspect(detectors.Sample(path.name, data, report.sha256), report, selected, online, Budget())
+    report.findings.sort(key=lambda f: -POINTS[f.severity])
+    report.seconds = time.perf_counter() - start
+    return report
+
+
+def to_json(reports):
+    return json.dumps([r.to_dict() for r in reports], ensure_ascii=False, indent=2)
+
+
+def export(reports, destination):
+    destination.write_text(to_json(reports), encoding="utf-8")

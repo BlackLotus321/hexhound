@@ -1,0 +1,211 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Interactive console. Commands work in every language at any time."""
+import cmd
+import glob
+import shlex
+from pathlib import Path
+
+from . import core, i18n, ui
+from .detectors import list_rules, rule_text
+from .i18n import HexHoundError, t
+
+YES = {"on", "yes", "sim", "ligado"}
+NO = {"off", "no", "nao", "não", "desligado"}
+
+
+class Console(cmd.Cmd):
+    def __init__(self, online=False):
+        super().__init__()
+        self.active = set(core.MODULES)
+        self.online = online
+        self.reports = []
+        # \001 and \002 tell readline that the colors take no space.
+        colored = ui.out.is_terminal and ui.out.color_system is not None and self._setup_readline()
+        self.prompt = "\001\033[1;4;36m\002hexhound\001\033[0m\002 > " if colored else "hexhound > "
+        ui.out.print(t("console.hint") + "\n")
+
+    @staticmethod
+    def _setup_readline():
+        try:
+            import readline
+        except ImportError:
+            return False
+        # TAB must complete whole paths, slashes included.
+        readline.set_completer_delims(" \t\n")
+        return True
+
+    @staticmethod
+    def _split(line):
+        try:
+            # No escapes, so that Windows paths (C:\folder) work.
+            lexer = shlex.shlex(line, posix=True)
+            lexer.whitespace_split, lexer.escape, lexer.commenters = True, "", ""
+            return list(lexer)
+        except ValueError:
+            ui.error(t("console.unclosed"))
+            return []
+
+    @staticmethod
+    def _usage(command):
+        ui.error(t("console.usage", usage=i18n.usage(command)))
+
+    def onecmd(self, line):
+        try:
+            return super().onecmd(line)
+        except KeyboardInterrupt:
+            ui.out.print()
+            ui.info(t("console.interrupted"))
+        except HexHoundError as e:
+            ui.error(e)
+        except Exception as e:
+            ui.error(f"{type(e).__name__}: {e}")
+
+    def cmdloop(self, intro=None):
+        while True:
+            try:
+                return super().cmdloop(intro)
+            except KeyboardInterrupt:
+                ui.out.print()
+                ui.info(t("console.use_exit"))
+
+    def emptyline(self):
+        pass
+
+    def default(self, line):
+        ui.error(t("console.unknown", name=line.split()[0]))
+
+    def do_analyze(self, line):
+        targets = self._split(line)
+        if not targets:
+            return self._usage("analyze")
+        for target in targets:
+            try:
+                files = core.list_files(Path(target).expanduser())
+            except (OSError, HexHoundError) as e:
+                ui.error(e)
+                continue
+            new = []
+            for f in files:
+                ui.info(t("console.sniffing", path=f))
+                try:
+                    new.append(core.analyze(f, self.active, self.online))
+                except (OSError, HexHoundError) as e:
+                    ui.error(f"{f}: {e}")
+            self.reports += new
+            if len(new) == 1:
+                ui.show_report(new[0])
+            elif new:
+                ui.out.print()
+                ui.summary(self.reports)
+                ui.info(t("console.see_details"))
+
+    def complete_analyze(self, text, *_):
+        return [p + ("/" if Path(p).is_dir() else "") for p in glob.glob(glob.escape(text) + "*")]
+
+    def do_history(self, _):
+        if not self.reports:
+            return ui.info(t("console.empty"))
+        ui.summary(self.reports)
+
+    def do_show(self, line):
+        number = line.strip()
+        if not number.isdecimal() or not 1 <= int(number) <= len(self.reports):
+            return self._usage("show")
+        ui.show_report(self.reports[int(number) - 1], verbose=True)
+
+    def do_modules(self, _):
+        rows = []
+        for name in core.MODULES:
+            on = name in self.active and (name != "reputation" or self.online)
+            rows.append((i18n.module_name(name), t("state.on" if on else "state.off"), t(f"module.{name}")))
+        ui.table((t("col.module"), t("col.state"), t("col.description")), rows)
+
+    def do_enable(self, line):
+        self._switch(line, True)
+
+    def do_disable(self, line):
+        self._switch(line, False)
+
+    def _switch(self, line, on):
+        name = i18n.resolve_module(line, core.MODULES)
+        if name is None:
+            available = ", ".join(map(i18n.module_name, core.MODULES))
+            return ui.error(t("error.unknown_module", names=line.strip() or "-", available=available))
+        (self.active.add if on else self.active.discard)(name)
+        ui.success(t("console.enabled" if on else "console.disabled", name=i18n.module_name(name)))
+        if on and name == "reputation" and not self.online:
+            ui.info(t("console.needs_online"))
+
+    def complete_enable(self, text, *_):
+        return [n for n in map(i18n.module_name, core.MODULES) if n.startswith(text)]
+
+    complete_disable = complete_enable
+
+    def do_online(self, line):
+        value = line.strip().lower()
+        if value not in YES | NO:
+            return self._usage("online")
+        self.online = value in YES
+        ui.success(t("console.online_on" if self.online else "console.online_off"))
+
+    def do_rules(self, _):
+        ui.table((t("col.rule"), t("col.severity"), t("col.title")),
+                 [(name, t(f"severity.{severity}"), rule_text(meta, "title") or name)
+                  for name, severity, meta in list_rules()])
+
+    def do_export(self, line):
+        destination = self._split(line)
+        if len(destination) != 1:
+            return self._usage("export")
+        if not self.reports:
+            return ui.error(t("console.nothing_to_export"))
+        path = Path(destination[0]).expanduser()
+        if path.exists():
+            return ui.error(t("console.exists", path=path))
+        core.export(self.reports, path)
+        ui.success(t("report.saved", path=path))
+
+    def do_lang(self, line):
+        code = line.strip().lower()
+        if code not in i18n.LANGUAGES:
+            ui.info(t("console.language", name=i18n.LANGUAGES[i18n.get_language()]))
+            return self._usage("lang")
+        try:
+            i18n.set_language(code, save=True)
+        except OSError:
+            ui.error(t("console.not_saved"))
+        ui.success(t("console.language", name=i18n.LANGUAGES[code]))
+
+    def complete_lang(self, text, *_):
+        return [code for code in i18n.LANGUAGES if code.startswith(text)]
+
+    def do_banner(self, _):
+        ui.banner()
+
+    def do_help(self, _):
+        ui.table((t("col.command"), t("col.does")), i18n.COMMANDS[i18n.get_language()].values())
+
+    def do_exit(self, _):
+        ui.out.print(t("console.bye"))
+        return True
+
+    def do_EOF(self, _):
+        ui.out.print()
+        return True
+
+    def completenames(self, text, *_):
+        names = (usage.split()[0] for usage, _ in i18n.COMMANDS[i18n.get_language()].values())
+        return [n for n in names if n.startswith(text)]
+
+
+# Every translated command name points to the same method.
+for _commands in i18n.COMMANDS.values():
+    for _command, (_command_usage, _) in _commands.items():
+        _alias = _command_usage.split()[0]
+        for _prefix in ("do_", "complete_"):
+            if hasattr(Console, _prefix + _command):
+                setattr(Console, _prefix + _alias, getattr(Console, _prefix + _command))
+
+# British spelling.
+Console.do_analyse = Console.do_analyze
+Console.complete_analyse = Console.complete_analyze
