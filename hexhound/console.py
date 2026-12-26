@@ -76,28 +76,37 @@ class Console(cmd.Cmd):
 
     def do_analyze(self, line):
         targets = self._split(line)
+        recursive = "-r" in targets
+        targets = [target for target in targets if target != "-r"]
         if not targets:
             return self._usage("analyze")
+        files = []
         for target in targets:
             try:
-                files = core.list_files(Path(target).expanduser())
+                files += core.list_files(Path(target).expanduser(), recursive)
             except (OSError, HexHoundError) as e:
                 ui.error(e)
-                continue
-            new = []
-            for f in files:
-                ui.info(t("console.sniffing", path=f))
-                try:
-                    new.append(core.analyze(f, self.active, self.online))
-                except (OSError, HexHoundError) as e:
-                    ui.error(f"{f}: {e}")
-            self.reports += new
-            if len(new) == 1:
-                ui.show_report(new[0])
-            elif new:
-                ui.out.print()
-                ui.summary(self.reports)
-                ui.info(t("console.see_details"))
+        files = list(dict.fromkeys(files))
+        first = len(self.reports)
+        if len(files) == 1:
+            ui.info(t("console.sniffing", path=files[0]))
+        try:
+            with ui.progress(len(files)) as advance:
+                for f in files:
+                    advance(f)
+                    try:
+                        self.reports.append(core.analyze(f, self.active, self.online))
+                    except (OSError, HexHoundError) as e:
+                        ui.error(f"{f}: {e}")
+        except KeyboardInterrupt:  # keep what was already analyzed
+            ui.info(t("console.interrupted"))
+        new = self.reports[first:]
+        if len(files) == 1 and new:
+            ui.show_report(new[0])
+        elif new:
+            ui.ranking(enumerate(new, first + 1))
+            ui.finish(new)
+            ui.info(t("console.see_details"))
 
     def complete_analyze(self, text, *_):
         return [p + ("/" if Path(p).is_dir() else "") for p in glob.glob(glob.escape(text) + "*")]
@@ -105,7 +114,7 @@ class Console(cmd.Cmd):
     def do_history(self, _):
         if not self.reports:
             return ui.info(t("console.empty"))
-        ui.summary(self.reports)
+        ui.summary(enumerate(self.reports, 1))
 
     def do_show(self, line):
         number = line.strip()

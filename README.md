@@ -22,12 +22,15 @@ pip install -e .
 hexhound                             # interactive console
 hexhound invoice.docm                # direct analysis
 hexhound ~/Downloads -r -v           # folder, subfolders and details
-hexhound attached.zip --json r.json   # JSON report
+hexhound ~/Downloads --html r.html   # report for the browser, easy to print or share
+hexhound attached.zip --json r.json  # report for other programs
 hexhound a.pdf -m type,yara,pdf      # only some modules
 hexhound a.pdf --lang pt             # one run in Portuguese
 ```
 
-In the console, type `help`. On Linux and macOS, TAB completes commands and paths.
+With a folder, HexHound shows in full only the files that deserve attention, and ends with a summary that puts the riskiest first. The HTML report is a single file with no scripts, loads nothing from the Internet and does not show the folders of your computer.
+
+In the console, type `help`. `export report.html` saves the session. On Linux and macOS, TAB completes commands and paths.
 
 Exit codes: `0` low risk, `1` medium, `2` high, `3` error or incomplete analysis.
 

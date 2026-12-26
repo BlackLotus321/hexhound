@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 from hexhound import core, detectors, i18n, ui  # noqa: E402
 from hexhound.android import parse_manifest  # noqa: E402
 from hexhound.console import Console  # noqa: E402
+from hexhound.html_report import render  # noqa: E402
 
 # Split in two so that the antivirus does not delete this test file.
 EICAR = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$" + "EICAR-STANDARD-ANTIVIRUS-TEST-FILE" + "!$H+H*"
@@ -499,6 +500,82 @@ def test_every_command_works_in_every_language():
     for commands in i18n.COMMANDS.values():
         for command, (usage, _) in commands.items():
             assert getattr(Console, "do_" + usage.split()[0]) is getattr(Console, "do_" + command)
+
+
+# --------------------------------------------------------- folders and reports
+@pytest.fixture
+def folder(tmp_path):
+    target = tmp_path / "private folder"
+    (target / "sub").mkdir(parents=True)
+    (target / "a.txt").write_text("fine")
+    (target / "b.txt").write_text("vssadmin delete shadows")
+    (target / "c.txt").write_text(EICAR)
+    (target / "sub" / "d.txt").write_text("fine")
+    return target
+
+
+def test_ranking_puts_riskiest_first(folder, capsys):
+    console = Console()
+    console.onecmd(f'analyze -r "{folder}"')
+    lines = [line for line in capsys.readouterr().out.splitlines() if re.match(r"\d ", line)]
+    assert [line.split()[:2] for line in lines[:3]] == [["3", "HIGH"], ["2", "MEDIUM"], ["1", "LOW"]]
+    assert len(console.reports) == 4
+    console.onecmd("show 3")
+    assert "EICAR_Test" in capsys.readouterr().out
+
+
+def test_folder_shows_only_risky_files_in_full(folder):
+    result = run(folder, "--no-banner")
+    assert result.returncode == 2
+    assert result.stdout.count("SHA-256:") == 2 and "Riskiest first" in result.stdout
+    assert run(folder, "--no-banner", "-v").stdout.count("SHA-256:") == 3
+
+
+@pytest.mark.parametrize("language,title,reason", [("en", "HexHound report", "Deletes Windows backups"),
+                                                   ("pt", "Relatório do HexHound", "Apaga cópias")])
+def test_html_report(folder, tmp_path, language, title, reason):
+    page = tmp_path / "r.html"
+    assert run(folder, "-r", "--html", page, "--lang", language).returncode == 2
+    content = page.read_text(encoding="utf-8")
+    assert title in content and reason in content
+    assert content.index("c.txt") < content.index("b.txt") < content.index("a.txt")
+    assert "private folder" not in content  # folders of the user stay out of a report made to be shared
+
+
+def test_html_report_neutralizes_the_sample(tmp_path):
+    attack = '<img src=x onerror=alert(1)>"\'<script>'
+    link = f'<draw:floating-frame xlink:href="http://example.com/{attack.replace(chr(34), "")}"/>'
+    f = tmp_path / "a.zip"
+    f.write_bytes(make_zip({f"{attack}.pdf.exe": "x", "b.ods": ods(link.replace("'", ""))}))
+    report = core.analyze(f)
+    report.path = str(tmp_path / f"{attack}.zip")
+    content = render([report])
+    assert "&lt;script&gt;" in content and "&lt;img" in content
+    tags = set(re.findall(r"<([a-z0-9]+)", content.split("</style>")[1]))
+    assert not tags & {"img", "script", "iframe", "link", "object"}
+    assert not re.search(r'(?:src|href)="(?!#f)', content) and "default-src 'none'" in content
+
+
+def test_html_lists_many_low_files_only_in_the_table(tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_text("fine")
+    assert render([core.analyze(f)] * 21).count("<section") == 1
+    assert render([core.analyze(f)]).count("<section") == 1
+    assert "<section" in render([])
+
+
+def test_console_exports_html(folder, tmp_path, capsys):
+    console = Console()
+    console.onecmd(f'analyze "{folder}"')
+    console.onecmd(f'export "{tmp_path / "r.html"}"')
+    assert (tmp_path / "r.html").read_text(encoding="utf-8").startswith("<!DOCTYPE html>")
+
+
+def test_html_never_overwrites_the_sample(tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_text("fine")
+    assert run("x", "--html", f).returncode == 2 and run("--html", tmp_path / "r.html").returncode == 2
+    assert f.read_text() == "fine"
 
 
 # ---------------------------------------------------------------- command line

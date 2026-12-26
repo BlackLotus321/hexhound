@@ -244,5 +244,34 @@ def to_json(reports):
     return json.dumps([r.to_dict() for r in reports], ensure_ascii=False, indent=2)
 
 
+def by_risk(report):
+    """Sort key: riskiest first, then the ones that could not be fully read, then by name."""
+    return -RISKS.index(report.risk), -report.score, not report.incomplete, report.path
+
+
+def main_reason(report):
+    """Title of the most serious finding, in the current language."""
+    if report.findings and report.findings[0].severity != "info":
+        return report.findings[0].texts()[0]
+    return i18n.t("report.incomplete_short") if report.incomplete else ""
+
+
+def group_findings(findings, verbose=True):
+    """The same finding in several files of an archive counts once: {(severity, mitre, texts): [places]}."""
+    groups = {}
+    for finding in findings:
+        if verbose or finding.severity != "info":
+            places = groups.setdefault((finding.severity, finding.mitre, finding.texts()), [])
+            if finding.location and finding.location not in places:
+                places.append(finding.location)
+    return groups
+
+
 def export(reports, destination):
-    destination.write_text(to_json(reports), encoding="utf-8")
+    """HTML or JSON, depending on the extension."""
+    if destination.suffix.lower() in (".html", ".htm"):
+        from .html_report import render
+        content = render(reports)
+    else:
+        content = to_json(reports)
+    destination.write_text(content, encoding="utf-8")

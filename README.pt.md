@@ -22,12 +22,15 @@ pip install -e .
 hexhound                             # consola interativa
 hexhound fatura.docm                 # análise direta
 hexhound ~/Downloads -r -v           # pasta, subpastas e detalhe
-hexhound anexo.zip --json r.json     # relatório em JSON
+hexhound ~/Downloads --html r.html   # relatório para o navegador, fácil de imprimir ou enviar
+hexhound anexo.zip --json r.json     # relatório para outros programas
 hexhound a.pdf -m tipo,yara,pdf      # só alguns módulos
 hexhound a.pdf --lang en             # uma execução em inglês
 ```
 
-Na consola, escreve `ajuda`. Em Linux e macOS, a tecla TAB completa comandos e caminhos.
+Numa pasta, o HexHound só mostra por completo os ficheiros que merecem atenção e acaba com um resumo, do mais arriscado para o menos. O relatório HTML é um só ficheiro sem scripts, não carrega nada da Internet e não mostra as pastas do teu computador.
+
+Na consola, escreve `ajuda`. `exportar relatorio.html` guarda a sessão. Em Linux e macOS, a tecla TAB completa comandos e caminhos.
 
 Códigos de saída: `0` risco baixo, `1` médio, `2` alto, `3` erro ou análise incompleta.
 

@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from . import VERSION, core, i18n, ui
+from .html_report import render
 from .i18n import HexHoundError, t
 
 
@@ -25,6 +26,7 @@ def build_parser():
     options.add_argument("-v", "--verbose", action="store_true", help=t("cli.verbose"))
     options.add_argument("--online", action="store_true", help=t("cli.online"))
     options.add_argument("--json", metavar="FILE", help=t("cli.json"))
+    options.add_argument("--html", metavar="FILE", help=t("cli.html"))
     options.add_argument("--lang", choices=list(i18n.LANGUAGES), help=t("cli.lang"))
     options.add_argument("--no-banner", action="store_true", help=t("cli.no_banner"))
     options.add_argument("--version", action="version", version=f"HexHound {VERSION}", help=t("cli.version"))
@@ -58,6 +60,11 @@ def main():
     parser = build_parser()
     args = parser.parse_args()
 
+    # Without this, a forgotten name would overwrite the file to analyze.
+    if args.html and Path(args.html).suffix.lower() not in (".html", ".htm"):
+        parser.error(t("error.html_name"))
+    if not args.targets and (args.html or args.json):
+        parser.error(t("error.no_target"))
     if not args.targets:
         from .console import Console
         if not args.no_banner:
@@ -72,15 +79,17 @@ def main():
             ui.banner()
         ui.start()
 
-    reports, errors = [], 0
+    reports, files, errors = [], [], 0
     for target in args.targets:
         try:
-            files = core.list_files(Path(target), args.recursive)
+            files += core.list_files(Path(target), args.recursive)
         except (OSError, HexHoundError) as e:
             ui.error(e)
             errors += 1
-            continue
+    files = list(dict.fromkeys(files))
+    with ui.progress(0 if json_only else len(files)) as advance:
         for f in files:
+            advance(f)
             try:
                 report = core.analyze(f, selected, args.online)
             except (OSError, HexHoundError) as e:
@@ -88,20 +97,27 @@ def main():
                 errors += 1
                 continue
             reports.append(report)
-            if not json_only:
+            # With many files, only the ones that deserve attention are shown in full.
+            alone = len(files) == 1
+            if not json_only and (alone or args.verbose or report.risk != "low" or report.incomplete):
                 ui.show_report(report, args.verbose)
 
     if json_only:
         print(core.to_json(reports))
     else:
+        if len(reports) > 1:
+            ui.ranking(enumerate(reports, 1))
         ui.finish(reports)
-        if args.json:
-            try:
-                core.export(reports, Path(args.json))
-                ui.info(t("report.saved", path=args.json))
-            except OSError as e:
-                ui.error(e)
-                errors += 1
+    for name, make in ((args.html, render), (None if json_only else args.json, core.to_json)):
+        if not name:
+            continue
+        try:
+            Path(name).write_text(make(reports), encoding="utf-8")
+            if not json_only:
+                ui.info(t("report.saved", path=name))
+        except OSError as e:
+            ui.error(e)
+            errors += 1
 
     worst = max((core.RISKS.index(r.risk) for r in reports), default=0)
     if worst == 2:
