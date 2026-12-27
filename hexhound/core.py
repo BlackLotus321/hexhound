@@ -5,7 +5,6 @@ import io
 import json
 import time
 import zipfile
-from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -187,25 +186,24 @@ def _packed_files(data, kind, budget, report, found, location):
         entries = archives.list_entries(data, kind)
     except Exception:  # the zip module notes the error
         return
-    expected = Counter(e.size for e in entries if not e.encrypted)
-    if not expected:  # empty, or all behind a password, which the zip module reports
+    if all(e.encrypted for e in entries):  # empty, or behind a password, which the zip module reports
         return
-    read = Counter()
     try:
-        for name, content in archives.read_files(data, kind, budget.files, budget.size):
-            read[len(content)] += 1
-            budget.files -= 1
-            budget.size -= len(content)
-            if not _is_covered(name, kind):
-                yield name, content
+        files, complete, note = archives.read_files(data, kind, entries, budget.files, budget.size)
     except archives.MissingTool:
         found.append(detectors.Finding("low", "zip", "zip.missing_tool", location=location))
         report.runs["zip"].findings += 1
-    except Exception:  # limit reached or damaged archive
         report.partial = True
-    # The two readers must agree. If not, the archive may be made to hide something from one of them.
-    if read != expected:
+        return
+    if not complete:
         report.partial = True
+        if note:
+            report.runs["zip"].note = report.runs["zip"].note or note[:200]
+    for name, content in files:
+        budget.files -= 1
+        budget.size -= len(content)
+        if not _is_covered(name, kind):
+            yield name, content
 
 
 def _inner_files(data, kind, budget, report):

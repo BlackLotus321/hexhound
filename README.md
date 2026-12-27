@@ -68,7 +68,7 @@ Save the message as an `.eml` file: in Thunderbird, File > Save As; in Gmail, th
 
 Each file inside is analyzed in memory, never extracted to disk, up to 3 levels deep, 2000 files and 200 MB. If something is left out, the report says the analysis is incomplete. Only the hash of the archive itself is looked up online.
 
-RAR is a closed format, so reading what is inside needs `bsdtar`, a free program. macOS and Arch Linux have it, and recent versions of Windows include it as `tar`. On Debian and Ubuntu, install `libarchive-tools`; on Fedora, `bsdtar`. It is also used for some 7z files: these are copied to a temporary file, still compressed, which is deleted right away. Without it, HexHound checks only the names and says so. Some old RAR files and archives split in parts cannot be read.
+RAR is a closed format, so reading what is inside needs `bsdtar`, a free program, or 7-Zip. macOS and Arch Linux have it, and recent versions of Windows include it as `tar`. On Debian and Ubuntu, install `libarchive-tools`; on Fedora, `bsdtar`. On Windows, if RAR files are reported as incomplete, install [7-Zip](https://www.7-zip.org). It is also used for some 7z files: these are copied to a temporary file, still compressed, which is deleted right away. Without it, HexHound checks only the names and says so. Some old RAR files and archives split in parts cannot be read.
 
 ## Passwords and keys in plain text
 

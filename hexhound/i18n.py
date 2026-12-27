@@ -641,8 +641,8 @@ FINDINGS = {
         ),
         "zip.missing_tool": (
             "The files inside could not be read",
-            "Only their names were checked. RAR files, and some 7z files, need the free program bsdtar.",
-            "Install it to analyze the content: package libarchive-tools on Debian and Ubuntu, bsdtar on Fedora.",
+            "Only their names were checked. RAR files, and some 7z files, need the free program bsdtar or 7-Zip.",
+            "Install it to analyze the content: package libarchive-tools on Debian and Ubuntu, bsdtar on Fedora, 7-Zip on Windows.",
         ),
         "secrets.passwords": (
             "Passwords in plain text",
@@ -991,8 +991,8 @@ FINDINGS = {
         ),
         "zip.missing_tool": (
             "Os ficheiros lá dentro não puderam ser lidos",
-            "Só os nomes foram verificados. Os RAR, e alguns 7z, precisam do programa livre bsdtar.",
-            "Instala-o para analisar o conteúdo: pacote libarchive-tools em Debian e Ubuntu, bsdtar em Fedora.",
+            "Só os nomes foram verificados. Os RAR, e alguns 7z, precisam do bsdtar ou do 7-Zip, que são livres.",
+            "Instala-o para analisar o conteúdo: pacote libarchive-tools em Debian e Ubuntu, bsdtar em Fedora, 7-Zip em Windows.",
         ),
         "secrets.passwords": (
             "Palavras-passe à vista",

@@ -552,6 +552,7 @@ def seven_zip(members, **options):
 
 
 needs_bsdtar = pytest.mark.skipif(not archives.find_bsdtar(), reason="bsdtar is not installed")
+needs_7zip = pytest.mark.skipif(not archives.find_7zip(), reason="7-Zip is not installed")
 
 
 @pytest.mark.parametrize("build", [pytest.param(rar, marks=needs_bsdtar), seven_zip])
@@ -584,6 +585,7 @@ def test_password_in_rar_and_7z(scan, data):
 
 def test_rar_without_bsdtar_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(archives, "find_bsdtar", lambda: None)
+    monkeypatch.setattr(archives, "find_7zip", lambda: None)
     f = tmp_path / "a.rar"
     f.write_bytes(rar({"a.txt": EICAR}))
     report = core.analyze(f)
@@ -611,11 +613,41 @@ def test_damaged_rar_and_7z_are_incomplete(tmp_path, build):
 def test_zip_at_the_end_does_not_hide_the_rar(tmp_path):
     f = tmp_path / "a.rar"
     f.write_bytes(rar({"bad.txt": EICAR}) + make_zip({"ok.txt": "fine"}))
-    assert "bad.txt" in {x.location for x in core.analyze(f).findings if x.key == "EICAR_Test"}
+    report = core.analyze(f)
+    # Depending on the program installed it is either read or reported, but never ignored.
+    assert "bad.txt" in {x.location for x in report.findings if x.key == "EICAR_Test"} or report.incomplete
+
+
+@needs_bsdtar
+def test_some_program_reads_rar():
+    """Shows what each program answered, to understand failures in other systems."""
+    data = rar({"docs/a.txt": "hello", "b.txt": "x" * 3000})
+    entries, answers = archives.list_entries(data, "rar"), {}
+    for reader in (archives._read_with_bsdtar_pipe, archives._read_with_bsdtar_file, archives._read_with_7zip):
+        try:
+            answers[reader.__name__] = [(name, len(content)) for name, content in reader(data, "rar", entries, 9, 9999)]
+        except Exception as e:
+            answers[reader.__name__] = f"{type(e).__name__}: {e}"
+    assert [("docs/a.txt", 5), ("b.txt", 3000)] in answers.values(), answers
+
+
+@needs_7zip
+def test_7zip_reader():
+    members = {"docs/a.txt": "hello", "b.txt": "x" * 3000, "c.txt": "bye"}
+    data = seven_zip(members)
+    entries = archives.list_entries(data, "7z")
+    files = dict(archives._read_with_7zip(data, "7z", entries, 9, 9999))
+    assert files == {name: content.encode() for name, content in members.items()}
+    entries[0].crc ^= 1
+    with pytest.raises(ValueError):
+        list(archives._read_with_7zip(data, "7z", entries, 9, 9999))
+    with pytest.raises(archives.LimitReached):
+        list(archives._read_with_7zip(data, "7z", entries, 2, 9999))
 
 
 def test_readers_that_disagree_make_the_analysis_incomplete(tmp_path, monkeypatch):
-    monkeypatch.setattr(archives, "read_files", lambda *_: iter([("ok.txt", b"fine")]))
+    for reader in ("_read_with_bsdtar_pipe", "_read_with_bsdtar_file", "_read_with_7zip"):
+        monkeypatch.setattr(archives, reader, lambda *_: iter([("ok.txt", b"fine")]))
     f = tmp_path / "a.rar"
     f.write_bytes(rar({"bad.txt": "something else"}))
     assert core.analyze(f).incomplete
@@ -629,7 +661,7 @@ def test_no_temporary_files_are_left(tmp_path, monkeypatch):
     for data in (rar({"a.txt": "x"}), seven_zip({"a.txt": "x"})[:-4]):
         f.write_bytes(data)
         core.analyze(f)
-        list(archives._read_with_bsdtar(data, "7z", 10, 1000))
+        list(archives._read_with_bsdtar_file(seven_zip({"a.txt": "x"}), "7z", [], 10, 1000))
     assert not list((tmp_path / "t").iterdir())
 
 
@@ -709,6 +741,7 @@ def test_summary_counts_exposed_and_skipped_files(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "MAX_SIZE", 1000)
     page = tmp_path / "r.html"
     console = Console()
+    monkeypatch.setattr(ui.out, "width", 400)  # long temporary paths must not be split between lines
     with ui.out.capture() as capture:
         console.onecmd(f'analyze "{target}"')
     output = " ".join(capture.get().split())

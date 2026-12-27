@@ -68,7 +68,7 @@ Guarda a mensagem como ficheiro `.eml`: no Thunderbird, Ficheiro > Guardar como;
 
 Cada ficheiro lá dentro é analisado em memória, nunca extraído para o disco, até 3 níveis, 2000 ficheiros e 200 MB. Se algo ficar de fora, o relatório diz que a análise está incompleta. Só o hash do próprio arquivo é consultado online.
 
-O RAR é um formato fechado, por isso ler o que está lá dentro precisa do `bsdtar`, um programa livre. O macOS e o Arch Linux já o têm, e as versões recentes do Windows incluem-no com o nome `tar`. Em Debian e Ubuntu, instala `libarchive-tools`; em Fedora, `bsdtar`. Também é usado em alguns 7z: esses são copiados para um ficheiro temporário, ainda comprimidos, que é logo apagado. Sem ele, o HexHound verifica só os nomes e avisa. Alguns RAR antigos e arquivos divididos em partes não podem ser lidos.
+O RAR é um formato fechado, por isso ler o que está lá dentro precisa do `bsdtar`, um programa livre, ou do 7-Zip. O macOS e o Arch Linux já o têm, e as versões recentes do Windows incluem-no com o nome `tar`. Em Debian e Ubuntu, instala `libarchive-tools`; em Fedora, `bsdtar`. Em Windows, se os RAR aparecerem como análise incompleta, instala o [7-Zip](https://www.7-zip.org). Também é usado em alguns 7z: esses são copiados para um ficheiro temporário, ainda comprimidos, que é logo apagado. Sem ele, o HexHound verifica só os nomes e avisa. Alguns RAR antigos e arquivos divididos em partes não podem ser lidos.
 
 ## Palavras-passe e chaves à vista
 

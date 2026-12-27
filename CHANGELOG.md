@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.2
+
+- RAR files can also be read with 7-Zip, for Windows systems where the included `tar` does not read them.
+- When an archive cannot be read, the report says why.
+
 ## 0.7.1
 
 - Warns about passwords, private keys, access keys and recovery codes in plain text, without ever showing them.
