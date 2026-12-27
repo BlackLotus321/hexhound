@@ -53,23 +53,36 @@ Todos os textos estão em `hexhound/i18n.py`. As chaves e os ids do JSON não mu
 | lnk | O comando que um atalho Windows executa mesmo |
 | apk | Apps Android: combinações suspeitas de permissões, código escondido, assinatura |
 | jar | Programas Java: executar comandos, código cifrado, controlo remoto |
-| email | Emails guardados (`.eml`): remetente falso, resultados de SPF/DKIM/DMARC, links enganadores e cada anexo |
-| zip | Programas, extensões duplas, palavra-passe, bombas e cada ficheiro lá dentro |
+| email | Emails guardados (`.eml`, e `.msg` do Outlook): remetente falso, resultados de SPF/DKIM/DMARC, links enganadores e cada anexo |
+| zip | ZIP, RAR e 7z: programas, extensões duplas, palavra-passe, bombas e cada ficheiro lá dentro |
+| segredos | Palavras-passe, chaves privadas, chaves de acesso e códigos de recuperação à vista |
 | reputacao | Hash no MalwareBazaar, só com `--online` |
 
 Para usar a reputação, cria uma chave em https://auth.abuse.ch e define `ABUSECH_AUTH_KEY`. Só o hash SHA-256 é enviado. Confirma os termos da abuse.ch antes de uso comercial.
 
 ## Emails
 
-Guarda a mensagem como ficheiro `.eml`: no Thunderbird, Ficheiro > Guardar como; no Gmail, o menu da mensagem > Transferir mensagem. Não abras os links nem os anexos. O HexHound não abre nada online e não avalia o texto da mensagem, por isso uma burla bem escrita pode dar risco baixo. Ainda não lê os ficheiros `.msg` do Outlook.
+Guarda a mensagem como ficheiro `.eml`: no Thunderbird, Ficheiro > Guardar como; no Gmail, o menu da mensagem > Transferir mensagem. Não abras os links nem os anexos. O HexHound não abre nada online e não avalia o texto da mensagem, por isso uma burla bem escrita pode dar risco baixo.
 
-## Ficheiros ZIP
+## Ficheiros ZIP, RAR e 7z
 
-Cada ficheiro lá dentro é analisado em memória, nunca extraído para o disco, até 3 níveis, 2000 ficheiros e 200 MB. Se algo ficar de fora, o relatório diz que a análise está incompleta. Só o hash do próprio ZIP é consultado online.
+Cada ficheiro lá dentro é analisado em memória, nunca extraído para o disco, até 3 níveis, 2000 ficheiros e 200 MB. Se algo ficar de fora, o relatório diz que a análise está incompleta. Só o hash do próprio arquivo é consultado online.
+
+O RAR é um formato fechado, por isso ler o que está lá dentro precisa do `bsdtar`, um programa livre. O macOS e o Arch Linux já o têm, e as versões recentes do Windows incluem-no com o nome `tar`. Em Debian e Ubuntu, instala `libarchive-tools`; em Fedora, `bsdtar`. Também é usado em alguns 7z: esses são copiados para um ficheiro temporário, ainda comprimidos, que é logo apagado. Sem ele, o HexHound verifica só os nomes e avisa. Alguns RAR antigos e arquivos divididos em partes não podem ser lidos.
+
+## Palavras-passe e chaves à vista
+
+Estes ficheiros não são malware, por isso mantêm o risco, mas qualquer malware os procuraria. O HexHound marca-os como `exposto` e diz que tipo de segredo há, **nunca o segredo em si**. Reconhece exportações de palavras-passe (CSV e JSON), chaves privadas sem palavra-passe, chaves de serviços como o GitHub ou a AWS, configurações `.env` e de VPN, e códigos de recuperação. Não encontra todos os segredos. Os nomes dos ficheiros aparecem nos relatórios, por isso pensa antes de os partilhares.
+
+## Ficheiros de confiança
+
+Se um ficheiro legítimo dá sempre alarme, podes confiar nele: `confiar 3` na consola, com o número do histórico, ou `hexhound ficheiro.zip --trust`. A partir daí aparece como CONFIANÇA, vai para o fim do resumo e não altera o código de saída. Continua a ser analisado, e `ver` diz o risco encontrado.
+
+A confiança vale para aquele ficheiro exato, pelo SHA-256: qualquer alteração acaba com ela, e não conta dentro de outros ficheiros. `confiados` mostra a lista e `desconfiar 1` retira um. A lista fica no teu computador. Confia só em ficheiros de que conheces a origem.
 
 ## Risco
 
-Cada achado soma pontos: baixa 1, média 3, alta 5, crítica 10. A partir de 3 o risco é médio, a partir de 8 é alto. Num ZIP, decide o ficheiro mais arriscado.
+Cada achado soma pontos: baixa 1, média 3, alta 5, crítica 10. A partir de 3 o risco é médio, a partir de 8 é alto. Num arquivo, decide o ficheiro mais arriscado.
 
 ## Acrescentar regras
 
@@ -85,7 +98,7 @@ python -m pytest
 ## Limites
 
 - Um risco baixo **não garante** que o ficheiro seja seguro. Não substitui um antivírus.
-- Não vê o que está dentro de RAR, 7z ou ficheiros com palavra-passe, nem valida assinaturas digitais.
+- Não vê o que está dentro de ficheiros com palavra-passe, nem valida assinaturas digitais.
 - Nos `.apk` e `.jar` lê permissões, nomes e chamadas, mas não segue a lógica do código. Malware ofuscado pode passar.
 - Usa amostras reais só numa máquina virtual isolada. Para experimentar, usa o ficheiro EICAR, que é inofensivo.
 - O antivírus pode reagir às regras YARA ou ao EICAR. É esperado.

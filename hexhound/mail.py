@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Saved emails (EML): sender, server checks, links and attachments. Nothing is looked up online."""
+"""Saved emails (EML and MSG): sender, server checks, links and attachments. Nothing is looked up online."""
 import re
 import unicodedata
 from email import message_from_bytes, policy
@@ -8,6 +8,7 @@ from email.utils import getaddresses
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
+from . import outlook
 from .detectors import EXECUTABLE_EXTENSIONS, Finding, identify
 
 MAX_BODY = 5 * 1024 * 1024
@@ -175,9 +176,14 @@ def _parse(data):
     return message_from_bytes(data.removeprefix(b"\xef\xbb\xbf"), policy=policy.compat32)
 
 
+def read_message(data):
+    """Returns (message, partial) of an EML or MSG file."""
+    return outlook.to_email(data) if outlook.is_message(data) else (_parse(data), False)
+
+
 def attachments(data):
     """Yields (name, content) of each attachment, in memory."""
-    for number, part in enumerate(_parts(_parse(data)), 1):
+    for number, part in enumerate(_parts(read_message(data)[0]), 1):
         if _is_attachment(part):
             default = "message.eml" if part.get_content_type() == "message/rfc822" else f"attachment-{number}"
             yield _decode(part.get_filename() or default) or default, _content(part)
@@ -295,12 +301,13 @@ def _check_links(links, sender, verified):
 
 
 def check_email(sample):
-    if identify(sample.data)[0] != "email":
+    if identify(sample.data)[0] not in ("email", "msg"):
         return None
     # A mailbox file holds many messages and only the first one is read.
     if sample.data.startswith(b"From ") and re.search(rb"\r?\n\r?\nFrom \S+.{0,60}\d{4}", sample.data):
         sample.partial = True
-    message = _parse(sample.data)
+    message, partial = read_message(sample.data)
+    sample.partial = sample.partial or partial
     checks = server_checks(message)
     findings = _check_sender(message, checks)
     sender = main_domain(_address(message, "From")[1].rpartition("@")[2])

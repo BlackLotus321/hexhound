@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.1
+
+- Warns about passwords, private keys, access keys and recovery codes in plain text, without ever showing them.
+- The summary and the HTML report list the files that could not be analyzed, for example because of their size.
+
+## 0.7.0
+
+- RAR and 7z archives, with every file inside. RAR needs the free program bsdtar.
+- Outlook messages (`.msg`), with the same checks as other emails.
+- Trusted files, by SHA-256: `trust`, `trusted` and `untrust` in the console, `--trust` in the command line.
+
 ## 0.6.0
 
 - Saved emails (`.eml`): false senders, SPF, DKIM and DMARC results, misleading links, password forms, and every attachment, also in attached messages.

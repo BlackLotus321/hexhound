@@ -5,7 +5,7 @@ import glob
 import shlex
 from pathlib import Path
 
-from . import core, i18n, ui
+from . import core, i18n, trust, ui
 from .detectors import list_rules, rule_text
 from .i18n import HexHoundError, t
 
@@ -19,6 +19,7 @@ class Console(cmd.Cmd):
         self.active = set(core.MODULES)
         self.online = online
         self.reports = []
+        self.skipped = []
         # \001 and \002 tell readline that the colors take no space.
         colored = ui.out.is_terminal and ui.out.color_system is not None and self._setup_readline()
         self.prompt = "\001\033[1;4;36m\002hexhound\001\033[0m\002 > " if colored else "hexhound > "
@@ -87,7 +88,7 @@ class Console(cmd.Cmd):
             except (OSError, HexHoundError) as e:
                 ui.error(e)
         files = list(dict.fromkeys(files))
-        first = len(self.reports)
+        first, skipped = len(self.reports), []
         if len(files) == 1:
             ui.info(t("console.sniffing", path=files[0]))
         try:
@@ -97,15 +98,20 @@ class Console(cmd.Cmd):
                     try:
                         self.reports.append(core.analyze(f, self.active, self.online))
                     except (OSError, HexHoundError) as e:
-                        ui.error(f"{f}: {e}")
+                        skipped.append((str(f), str(e)))
         except KeyboardInterrupt:  # keep what was already analyzed
             ui.info(t("console.interrupted"))
         new = self.reports[first:]
-        if len(files) == 1 and new:
-            ui.show_report(new[0])
-        elif new:
-            ui.ranking(enumerate(new, first + 1))
-            ui.finish(new)
+        self.skipped += skipped
+        if len(files) == 1:
+            for path, reason in skipped:
+                ui.error(f"{path}: {reason}")
+            for report in new:
+                ui.show_report(report)
+        elif files:
+            if new:
+                ui.ranking(enumerate(new, first + 1))
+            ui.finish(new, skipped)
             ui.info(t("console.see_details"))
 
     def complete_analyze(self, text, *_):
@@ -121,6 +127,42 @@ class Console(cmd.Cmd):
         if not number.isdecimal() or not 1 <= int(number) <= len(self.reports):
             return self._usage("show")
         ui.show_report(self.reports[int(number) - 1], verbose=True)
+
+    def do_trust(self, line):
+        number = line.strip()
+        if not number.isdecimal() or not 1 <= int(number) <= len(self.reports):
+            return self._usage("trust")
+        report = self.reports[int(number) - 1]
+        if any(f.key == "reputation.known" for f in report.findings):
+            return ui.error(t("error.trust_malware"))
+        name = Path(report.path).name
+        trust.add(report.sha256, name)
+        self._update_trust()
+        ui.success(t("console.trusted", name=name))
+        if report.risk != "low":
+            ui.info(t("console.trust_warning", risk=t(f"risk.{report.risk}")))
+
+    def do_untrust(self, line):
+        items, number = list(trust.load().items()), line.strip()
+        if not number.isdecimal() or not 1 <= int(number) <= len(items):
+            return self._usage("untrust")
+        sha256, details = items[int(number) - 1]
+        trust.remove(sha256)
+        self._update_trust()
+        ui.success(t("console.untrusted", name=details.get("name", sha256)))
+
+    def _update_trust(self):
+        trusted = trust.load()
+        for report in self.reports:
+            report.trusted = report.sha256 in trusted
+
+    def do_trusted(self, _):
+        items = trust.load()
+        if not items:
+            return ui.info(t("console.no_trusted"))
+        ui.table(("#", t("col.file"), t("col.date"), "SHA-256"),
+                 [(i, d.get("name", ""), d.get("date", ""), sha256[:16])
+                  for i, (sha256, d) in enumerate(items.items(), 1)])
 
     def do_modules(self, _):
         rows = []
@@ -171,7 +213,7 @@ class Console(cmd.Cmd):
         path = Path(destination[0]).expanduser()
         if path.exists():
             return ui.error(t("console.exists", path=path))
-        core.export(self.reports, path)
+        core.export(self.reports, path, self.skipped)
         ui.success(t("report.saved", path=path))
 
     def do_lang(self, line):

@@ -5,11 +5,12 @@ import io
 import json
 import time
 import zipfile
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import VERSION, android, detectors, i18n, java, mail, shortcut
+from . import VERSION, android, archives, detectors, exposed, i18n, java, mail, shortcut, trust
 from .i18n import HexHoundError
 
 MAX_SIZE = 100 * 1024 * 1024
@@ -17,11 +18,12 @@ MAX_INNER_SIZE = 200 * 1024 * 1024
 MAX_INNER_FILES = 2000
 MAX_DEPTH = 3
 RISKS = ["low", "medium", "high"]
-POINTS = {"info": 0, "low": 1, "medium": 3, "high": 5, "critical": 10}
+# "private" marks passwords and keys in plain text: worth a warning, but not a sign of malware.
+POINTS = {"info": 0, "private": 0, "low": 1, "medium": 3, "high": 5, "critical": 10}
 
 # Files that hold other files, and the module that must be on to look inside.
-CONTAINERS = {"zip": "zip", "apk": "apk", "jar": "jar", "ooxml": "office", "odf": "office",
-              "email": "email"}
+CONTAINERS = {"zip": "zip", "rar": "zip", "7z": "zip", "apk": "apk", "jar": "jar", "ooxml": "office", "odf": "office",
+              "email": "email", "msg": "email"}
 APPS = ("apk", "jar")
 
 # To add a module, write its function in detectors.py or in a file of its own, add it here
@@ -37,6 +39,7 @@ MODULES = {
     "jar": java.check_jar,
     "email": mail.check_email,
     "zip": detectors.check_zip,
+    "secrets": exposed.check_secrets,
     "reputation": detectors.check_reputation,
 }
 
@@ -65,6 +68,16 @@ class Report:
     seconds: float = 0.0
     inner_files: int = 0
     partial: bool = False  # something inside could not be read
+    trusted: bool = False  # chosen by the user
+
+    @property
+    def exposed(self):
+        return any(f.severity == "private" for f in self.findings)
+
+    @property
+    def level(self):
+        """What to show: the risk, unless the user trusts this exact file."""
+        return "trusted" if self.trusted else self.risk
 
     @property
     def incomplete(self):
@@ -80,7 +93,7 @@ class Report:
         return {
             "hexhound": VERSION, "language": i18n.get_language(), "path": self.path, "size": self.size,
             "type": self.file_type, "md5": self.md5, "sha256": self.sha256, "date": self.date,
-            "risk": self.risk, "score": self.score, "incomplete": self.incomplete,
+            "risk": self.risk, "trusted": self.trusted, "exposed": self.exposed, "score": self.score, "incomplete": self.incomplete,
             "seconds": round(self.seconds, 3), "inner_files": self.inner_files, "findings": findings,
             "modules": [{"module": r.module, "state": r.state, "findings": r.findings,
                          "seconds": round(r.seconds, 3), "note": r.note} for r in self.runs.values()],
@@ -168,6 +181,33 @@ def _attachments(data, budget, report):
         report.partial = True
 
 
+def _packed_files(data, kind, budget, report, found, location):
+    """Yields (name, content) from a RAR or 7z archive."""
+    try:
+        entries = archives.list_entries(data, kind)
+    except Exception:  # the zip module notes the error
+        return
+    expected = Counter(e.size for e in entries if not e.encrypted)
+    if not expected:  # empty, or all behind a password, which the zip module reports
+        return
+    read = Counter()
+    try:
+        for name, content in archives.read_files(data, kind, budget.files, budget.size):
+            read[len(content)] += 1
+            budget.files -= 1
+            budget.size -= len(content)
+            if not _is_covered(name, kind):
+                yield name, content
+    except archives.MissingTool:
+        found.append(detectors.Finding("low", "zip", "zip.missing_tool", location=location))
+        report.runs["zip"].findings += 1
+    except Exception:  # limit reached or damaged archive
+        report.partial = True
+    # The two readers must agree. If not, the archive may be made to hide something from one of them.
+    if read != expected:
+        report.partial = True
+
+
 def _inner_files(data, kind, budget, report):
     """Yields (name, content) from an archive in memory. Nothing is written to disk."""
     try:
@@ -205,19 +245,23 @@ def _inspect(sample, report, selected, online, budget, location="", depth=0):
     kind, _ = detectors.identify(sample.data)
     is_document = kind in ("ooxml", "odf")
     if kind in CONTAINERS and (selected is None or CONTAINERS[kind] in selected):
-        # Apps are full of names such as index.html.js, which are normal there.
-        inner_selected = set(MODULES if selected is None else selected) - {"type"} if kind in APPS else selected
+        # Apps are full of names such as index.html.js and of public keys, which are normal there.
+        inner_selected = set(MODULES if selected is None else selected) - {"type", "secrets"} if kind in APPS else selected
         if depth >= MAX_DEPTH:
             report.partial = True
         else:
-            inner_files = (_attachments(sample.data, budget, report) if kind == "email"
-                           else _inner_files(sample.data, kind, budget, report))
+            if kind in ("email", "msg"):
+                inner_files = _attachments(sample.data, budget, report)
+            elif kind in ("rar", "7z"):
+                inner_files = _packed_files(sample.data, kind, budget, report, found, location)
+            else:
+                inner_files = _inner_files(sample.data, kind, budget, report)
             for name, content in inner_files:
                 inner_location = f"{location} > {name}" if location else name
                 inner_kind, _ = detectors.identify(content)
                 if is_document:
                     # The office module already reads the normal parts of a document.
-                    if inner_kind not in ("pe", "elf", "lnk", "zip", "apk", "jar", "ooxml", "odf", "pdf"):
+                    if inner_kind not in ("pe", "elf", "lnk", "zip", "rar", "7z", "apk", "jar", "ooxml", "odf", "pdf"):
                         continue
                     if inner_kind in ("pe", "elf", "lnk", "apk", "jar"):
                         found.append(detectors.Finding("high", "office", "office.embedded_program",
@@ -252,7 +296,11 @@ def analyze(path, selected=None, online=False):
         date=datetime.now().astimezone().isoformat(timespec="seconds"),
     )
     _inspect(detectors.Sample(path.name, data, report.sha256), report, selected, online, Budget())
-    report.findings.sort(key=lambda f: -POINTS[f.severity])
+    order = list(POINTS)
+    report.findings.sort(key=lambda f: -order.index(f.severity))
+    # A file known to be malware is never shown as trusted.
+    known = any(f.key == "reputation.known" for f in report.findings)
+    report.trusted = report.sha256 in trust.load() and not known
     report.seconds = time.perf_counter() - start
     return report
 
@@ -262,8 +310,8 @@ def to_json(reports):
 
 
 def by_risk(report):
-    """Sort key: riskiest first, then the ones that could not be fully read, then by name."""
-    return -RISKS.index(report.risk), -report.score, not report.incomplete, report.path
+    """Sort key: riskiest first and trusted files last."""
+    return report.trusted, -RISKS.index(report.risk), -report.score, not report.exposed, not report.incomplete, report.path
 
 
 def main_reason(report):
@@ -284,11 +332,11 @@ def group_findings(findings, verbose=True):
     return groups
 
 
-def export(reports, destination):
+def export(reports, destination, skipped=()):
     """HTML or JSON, depending on the extension."""
     if destination.suffix.lower() in (".html", ".htm"):
         from .html_report import render
-        content = render(reports)
+        content = render(reports, skipped)
     else:
         content = to_json(reports)
     destination.write_text(content, encoding="utf-8")

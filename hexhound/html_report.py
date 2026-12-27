@@ -15,10 +15,10 @@ MAX_LOW_DETAILS = 20
 
 STYLE = """
 :root { --ink: #17252a; --soft: #5a6b70; --line: #d7dfe1; --paper: #fff; --back: #f3f6f6; --accent: #0b6e69;
-  --low: #1c6b3c; --medium: #8a5300; --high: #b3202c; --info: #45606b; }
+  --low: #1c6b3c; --medium: #8a5300; --high: #b3202c; --info: #45606b; --private: #7a2a86; }
 @media (prefers-color-scheme: dark) { :root { --ink: #e4ecec; --soft: #9db0b3; --line: #2d3b3f;
   --paper: #162024; --back: #0e1518; --accent: #4fd6bd; --low: #6fd598; --medium: #f2b457; --high: #ff8087;
-  --info: #a4bcc4; } }
+  --info: #a4bcc4; --private: #dc9be6; } }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--back); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
 main { max-width: 60rem; margin: 0 auto; padding: 2rem 1rem 3rem; }
@@ -28,7 +28,8 @@ section { background: var(--paper); border: 1px solid var(--line); border-radius
   margin-top: 1.25rem; }
 .verdict { font-size: 1.35rem; font-weight: 700; }
 .low { color: var(--low); } .medium { color: var(--medium); } .high, .critical { color: var(--high); }
-.info { color: var(--info); }
+.private { color: var(--private); }
+.info, .trusted { color: var(--info); }
 .tag { border: 1px solid currentColor; border-radius: 4px; padding: 0 .45rem; font-size: .8rem; font-weight: 700;
   white-space: nowrap; }
 .finding { border-top: 1px solid var(--line); padding: .85rem 0 .1rem; margin-top: .85rem; }
@@ -43,7 +44,7 @@ dl { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1rem; ma
 dt { color: var(--soft); } dd { margin: 0; min-width: 0; } a { color: var(--accent); }
 summary { cursor: pointer; color: var(--soft); margin-top: 1rem; }
 @media print { :root { --ink: #000; --soft: #444; --line: #bbb; --paper: #fff; --back: #fff; --accent: #0b5a56;
-  --low: #14532d; --medium: #7a4a00; --high: #9b1c26; --info: #37505a; }
+  --low: #14532d; --medium: #7a4a00; --high: #9b1c26; --info: #37505a; --private: #65206f; }
   body { font-size: 11pt; } main { padding: 0; max-width: none; } section { border: 0; padding: 0; }
   .finding, tr { break-inside: avoid; } h2 { break-after: avoid; } }
 """
@@ -93,7 +94,9 @@ def _file_section(report, name, anchor):
     messages = ""
     if report.incomplete:
         messages += f'<p class="high">{text(t("report.incomplete"))}</p>'
-    if report.risk == "low":
+    if report.trusted:
+        messages += f"<p>{text(t('report.trusted', risk=t(f'risk.{report.risk}')))}</p>"
+    elif report.risk == "low":
         messages += f"<p>{text(t('report.clean'))}</p>"
     modules = "".join(
         f"<tr><td>{text(i18n.module_name(r.module))}</td><td>{text(t(f'state.{r.state}'))}</td>"
@@ -101,7 +104,7 @@ def _file_section(report, name, anchor):
         for r in report.runs.values())
     return (
         f'<section id="{anchor}"><h2 class="name">{text(name)}</h2>'
-        f'<p class="verdict {report.risk}">{text(t("report.risk") + t(f"risk.{report.risk}"))}'
+        f'<p class="verdict {report.level}">{text(t("report.risk") + t(f"risk.{report.level}"))}'
         f'<span class="soft">{text(t("report.score", score=report.score))}</span></p>{messages}'
         f"<dl>{details}</dl>{_findings(report)}"
         f"<details><summary>{text(t('html.modules'))}</summary><div class=\"scroll\"><table>"
@@ -109,23 +112,34 @@ def _file_section(report, name, anchor):
         f"<th></th></tr>{modules}</table></div></details></section>")
 
 
-def render(reports):
+def render(reports, skipped=()):
     """The whole page, in the current language, riskiest files first."""
     items = sorted(zip(reports, _short_names(reports)), key=lambda item: core.by_risk(item[0]))
-    count = {risk: sum(r.risk == risk for r in reports) for risk in core.RISKS}
-    low_details = count["low"] <= MAX_LOW_DETAILS
+    count = {level: sum(r.level == level for r in reports) for level in [*core.RISKS, "trusted"]}
+    low_details = count["low"] + count["trusted"] <= MAX_LOW_DETAILS
     sections, rows = "", ""
     for number, (report, name) in enumerate(items, 1):
         label = text(name)
-        if report.risk != "low" or report.incomplete or low_details:
+        if report.level not in ("low", "trusted") or report.exposed or (
+                report.incomplete and not report.trusted) or low_details:
             sections += _file_section(report, name, f"f{number}")
             label = f'<a href="#f{number}">{label}</a>'
-        rows += (f"<tr><td>{_tag(report.risk, t(f'risk.{report.risk}'))}</td><td>{report.score}</td>"
+        rows += (f"<tr><td>{_tag(report.level, t(f'risk.{report.level}'))}</td><td>{report.score}</td>"
                  f'<td class="name">{label}</td><td>{text(core.main_reason(report))}</td></tr>')
 
+    missed = "".join(f'<tr><td class="name">{text(os.path.basename(path))}</td><td>{text(reason)}</td></tr>'
+                     for path, reason in skipped)
+    if missed:
+        missed = (f'<section><h2 class="medium">{text(t("report.skipped", count=len(skipped)))}</h2>'
+                  f'<div class="scroll"><table>{missed}</table></div></section>')
     overview = ""
     if len(reports) != 1:
         totals = t("html.totals", count=len(reports), **count)
+        exposed = sum(r.exposed for r in reports)
+        if exposed:
+            totals += " " + t("report.exposed_count", count=exposed)
+        if count["trusted"]:
+            totals += " " + t("report.trusted_count", count=count["trusted"])
         note = "" if low_details else f'<p class="soft">{text(t("html.low_omitted"))}</p>'
         overview = (f"<section><h2>{text(t('html.summary'))}</h2><p>{text(totals)}</p>{note}"
                     f'<div class="scroll"><table><tr><th>{text(t("col.risk"))}</th><th>{text(t("col.score"))}</th>'
@@ -138,5 +152,5 @@ def render(reports):
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{title}</title>\n<style>{STYLE}</style>\n</head>\n<body>\n<main>\n"
         f'<header><h1>{title}</h1><p class="soft">HexHound {VERSION}, {datetime.now():%Y-%m-%d %H:%M}</p></header>\n'
-        f"{overview}{sections}\n"
+        f"{overview}{missed}{sections}\n"
         f'<footer><p class="soft">{text(t("html.footer"))}</p></footer>\n</main>\n</body>\n</html>\n')

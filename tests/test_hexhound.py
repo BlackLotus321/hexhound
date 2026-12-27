@@ -11,15 +11,17 @@ import sys
 import time
 import zipfile
 import zlib
+from base64 import b64encode
 from email import message_from_bytes, policy
 from email.message import EmailMessage
 from pathlib import Path
 
+import py7zr
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from hexhound import core, detectors, i18n, ui  # noqa: E402
+from hexhound import archives, core, detectors, i18n, trust, ui  # noqa: E402
 from hexhound.android import parse_manifest  # noqa: E402
 from hexhound.console import Console  # noqa: E402
 from hexhound.html_report import render  # noqa: E402
@@ -523,6 +525,252 @@ def test_truncated_files_are_incomplete(tmp_path, name, data):
     f = tmp_path / name
     f.write_bytes(data)
     assert core.analyze(f).incomplete
+
+
+# --------------------------------------------------------------- RAR and 7z
+def rar(members, encrypted=False):
+    """Builds an old RAR archive without compression."""
+    def block(kind, flags, body, extra=b""):
+        header = struct.pack("<BHH", kind, flags, 7 + len(body)) + body
+        return struct.pack("<H", zlib.crc32(header) & 0xFFFF) + header + extra
+
+    data = b"Rar!\x1a\x07\0" + block(0x73, 0, b"\0" * 6)
+    for name, content in members.items():
+        content = content if isinstance(content, bytes) else content.encode()
+        body = struct.pack("<IIBIIBBHI", len(content), len(content), 3, zlib.crc32(content), 0x5A21_0000, 29, 0x30,
+                           len(name), 0o100644) + name.encode()
+        data += block(0x74, 0x8000 | (4 if encrypted else 0), body, content)
+    return data + block(0x7B, 0x4000, b"")
+
+
+def seven_zip(members, **options):
+    buffer = io.BytesIO()
+    with py7zr.SevenZipFile(buffer, "w", **options) as archive:
+        for name, content in members.items():
+            archive.writestr(content, name)
+    return buffer.getvalue()
+
+
+needs_bsdtar = pytest.mark.skipif(not archives.find_bsdtar(), reason="bsdtar is not installed")
+
+
+@pytest.mark.parametrize("build", [pytest.param(rar, marks=needs_bsdtar), seven_zip])
+def test_files_inside_rar_and_7z(tmp_path, build):
+    f = tmp_path / "a.bin"
+    f.write_bytes(build({"docs/b.zip": make_zip({"c.txt": EICAR}), "ok.txt": "fine"}))
+    report = core.analyze(f)
+    found = next(x for x in report.findings if x.key == "EICAR_Test")
+    assert report.risk == "high" and found.location == "docs/b.zip > c.txt"
+    assert report.inner_files == 3 and not report.incomplete
+    f.write_bytes(build({"a.txt": "fine", "b.txt": "fine"}))
+    assert core.analyze(f).risk == "low"
+
+
+@pytest.mark.parametrize("build", [rar, seven_zip])
+def test_names_inside_rar_and_7z(tmp_path, build):
+    f = tmp_path / "a.bin"
+    f.write_bytes(build({"invoice.pdf.exe": "x"}))
+    assert "zip.double_extension" in {x.key for x in core.analyze(f).findings}
+
+
+@pytest.mark.parametrize("data", [
+    rar({"a.txt": "x"}, encrypted=True),
+    seven_zip({"a.txt": "x"}, password="x"),
+    seven_zip({"a.txt": "x"}, password="x", header_encryption=True),
+], ids=["rar", "7z", "7z-names"])
+def test_password_in_rar_and_7z(scan, data):
+    assert "zip.password" in scan("a.bin", data)[1]
+
+
+def test_rar_without_bsdtar_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(archives, "find_bsdtar", lambda: None)
+    f = tmp_path / "a.rar"
+    f.write_bytes(rar({"a.txt": EICAR}))
+    report = core.analyze(f)
+    assert report.incomplete and "zip.missing_tool" in {x.key for x in report.findings}
+
+
+@pytest.mark.parametrize("build", [pytest.param(rar, marks=needs_bsdtar), seven_zip])
+@pytest.mark.parametrize("limits", [{"size": 1000}, {"files": 3}])
+def test_limits_in_rar_and_7z(tmp_path, monkeypatch, build, limits):
+    f = tmp_path / "a.bin"
+    f.write_bytes(build({f"{i}.txt": "0" * 500 for i in range(10)}))
+    monkeypatch.setattr(core, "Budget", lambda: core_budget(**limits))
+    report = core.analyze(f)
+    assert report.incomplete and report.inner_files <= 3
+
+
+@pytest.mark.parametrize("build", [rar, seven_zip])
+def test_damaged_rar_and_7z_are_incomplete(tmp_path, build):
+    f = tmp_path / "a.bin"
+    f.write_bytes(build({"a.txt": "hello" * 50})[:60])
+    assert core.analyze(f).incomplete
+
+
+@needs_bsdtar
+def test_zip_at_the_end_does_not_hide_the_rar(tmp_path):
+    f = tmp_path / "a.rar"
+    f.write_bytes(rar({"bad.txt": EICAR}) + make_zip({"ok.txt": "fine"}))
+    assert "bad.txt" in {x.location for x in core.analyze(f).findings if x.key == "EICAR_Test"}
+
+
+def test_readers_that_disagree_make_the_analysis_incomplete(tmp_path, monkeypatch):
+    monkeypatch.setattr(archives, "read_files", lambda *_: iter([("ok.txt", b"fine")]))
+    f = tmp_path / "a.rar"
+    f.write_bytes(rar({"bad.txt": "something else"}))
+    assert core.analyze(f).incomplete
+
+
+@needs_bsdtar
+def test_no_temporary_files_are_left(tmp_path, monkeypatch):
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path / "t"))
+    (tmp_path / "t").mkdir()
+    f = tmp_path / "a.rar"
+    for data in (rar({"a.txt": "x"}), seven_zip({"a.txt": "x"})[:-4]):
+        f.write_bytes(data)
+        core.analyze(f)
+        list(archives._read_with_bsdtar(data, "7z", 10, 1000))
+    assert not list((tmp_path / "t").iterdir())
+
+
+# --------------------------------------------------------------- Outlook files
+def test_outlook_message():
+    report = core.analyze(ROOT / "tests" / "data" / "outlook.msg")
+    places = {(x.key, x.location) for x in report.findings}
+    assert report.file_type == "msg" and report.risk == "high" and not report.incomplete
+    assert {("email.false_name", ""), ("email.false_link", ""), ("email.risky_attachment", ""),
+            ("type.double_extension", "invoice.pdf.exe"), ("email.not_verified", "Fwd.eml"),
+            ("Deletes_Backups", "Fwd.eml > note.txt")} <= places
+
+
+def test_damaged_outlook_message(tmp_path):
+    f = tmp_path / "a.msg"
+    f.write_bytes((ROOT / "tests" / "data" / "outlook.msg").read_bytes()[:3000])
+    core.analyze(f)  # must not fail
+
+
+# ------------------------------------------------------- passwords and keys
+# Invented, and built in pieces so that nobody takes them for real ones.
+RANDOM = "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7cF0hL3nR6"
+KEY = "-----BEGIN " + "PRIVATE KEY-----\n" + (RANDOM * 5) + "\n-----END PRIVATE KEY-----"
+CODES = "\n".join(f"{i}a3f{i}-{i}b7c{i}" for i in range(10))
+
+
+def openssh_key(cipher):
+    start = b"openssh-key-v1\0" + struct.pack(">I", len(cipher)) + cipher + b"\0" * 80
+    return "-----BEGIN OPENSSH " + "PRIVATE KEY-----\n" + b64encode(start).decode() + "\n-----END"
+
+
+@pytest.mark.parametrize("name,text,key", [
+    ("export.csv", "type,name,url,email,username,password,note\nlogin,Shop,https://a.example,,ana,Hidden123,",
+     "secrets.passwords"),
+    ("chrome.csv", "name,url,username,password\nShop,https://a.example,ana,Hidden123", "secrets.passwords"),
+    ("vault.json", '{"encrypted": false, "items": [{"login": {"password": "Hidden123"}}]}', "secrets.passwords"),
+    ("server.key", KEY, "secrets.private_key"),
+    ("account.json", '{"private_key": "' + KEY.replace("\n", "\\n") + '"}', "secrets.private_key"),
+    ("id_ed25519", openssh_key(b"none"), "secrets.private_key"),
+    ("notes.txt", "token: " + "gh" + "p_" + RANDOM, "secrets.token"),
+    (".env", "DB_PASSWORD=Hidden123", "secrets.settings"),
+    ("home.ovpn", "client\n<auth-user-pass>\nana\nHidden123\n</auth-user-pass>", "secrets.settings"),
+    ("github-recovery-codes.txt", CODES, "secrets.recovery_codes"),
+    ("codes.txt", "These are your backup codes\n" + CODES, "secrets.recovery_codes"),
+])
+def test_exposed_secrets_are_found_but_never_shown(tmp_path, capsys, name, text, key):
+    f = tmp_path / name
+    f.write_text(text)
+    report = core.analyze(f)
+    assert key in {x.key for x in report.findings} and report.exposed and report.risk == "low"
+    ui.show_report(report, verbose=True)
+    output = capsys.readouterr().out + core.to_json([report]) + render([report])
+    assert "Hidden123" not in output and RANDOM not in output and CODES[:11] not in output
+
+
+@pytest.mark.parametrize("name,text", [
+    ("sales.csv", "name,price\nBread,1"),
+    ("empty.csv", "url,username,password\nhttps://a.example,ana,"),
+    ("locked.key", KEY.replace("PRIVATE", "ENCRYPTED PRIVATE")),
+    ("id_ed25519", openssh_key(b"aes256-ctr")),
+    ("public.pem", KEY.replace("PRIVATE", "PUBLIC")),
+    ("guide.md", "Set ghp_" + "x" * 36 + " and -----BEGIN PRIVATE KEY-----"),
+    (".env.example", "DB_PASSWORD=Hidden123"),
+    (".env", "DB_PASSWORD=changeme123\nDEBUG=1"),
+    ("backup codes.md", "How to print your backup codes."),
+])
+def test_normal_texts_are_not_exposed(scan, name, text):
+    assert not any(k.startswith("secrets.") for k in scan(name, text)[1])
+
+
+def test_summary_counts_exposed_and_skipped_files(tmp_path, monkeypatch):
+    target = tmp_path / "f"
+    target.mkdir()
+    (target / "a.txt").write_text("fine")
+    (target / "b.csv").write_text("url,username,password\na.example,ana,Hidden123")
+    (target / "big.iso").write_bytes(b"0" * 2000)
+    monkeypatch.setattr(core, "MAX_SIZE", 1000)
+    page = tmp_path / "r.html"
+    console = Console()
+    with ui.out.capture() as capture:
+        console.onecmd(f'analyze "{target}"')
+    output = " ".join(capture.get().split())
+    assert "Not analyzed: 1 file(s)" in output and "big.iso" in output and "plain text: 1" in output
+    assert output.index("b.csv") < output.index("a.txt")
+    console.onecmd(f'export "{page}"')
+    content = page.read_text(encoding="utf-8")
+    assert "big.iso" in content and "Not analyzed: 1" in content and "exposed" in content
+
+
+# --------------------------------------------------------------- trusted files
+def test_trusted_file(tmp_path, capsys):
+    f = tmp_path / "a.txt"
+    f.write_text(EICAR)
+    console = Console()
+    console.onecmd(f'analyze "{f}"')
+    console.onecmd("trust 1")
+    capsys.readouterr()
+    console.onecmd("show 1")
+    output = capsys.readouterr().out
+    assert "RISK: TRUSTED" in output and "found by HexHound: HIGH" in output
+    report = core.analyze(f)
+    assert report.trusted and report.risk == "high" and report.to_dict()["trusted"]
+    assert "TRUSTED" in render([report])
+    f.write_text(EICAR + " ")
+    assert not core.analyze(f).trusted
+    console.onecmd("untrust 1")
+    assert not console.reports[0].trusted and not trust.load()
+
+
+def test_trust_from_the_command_line(folder):
+    assert run(folder, "--trust").returncode == 2 and not trust.load()
+    assert run(folder / "c.txt", "--trust").returncode == 2
+    assert run(folder / "c.txt").returncode == 0
+    output = run(folder, "--no-banner").stdout
+    assert "Trusted by you: 1" in output and output.count("SHA-256:") == 1
+    archive = folder / "x.zip"
+    archive.write_bytes(make_zip({"c.txt": EICAR}))
+    assert run(archive).returncode == 2  # the trust does not count inside other files
+
+
+def test_known_malware_cannot_be_trusted(tmp_path, monkeypatch, capsys):
+    f = tmp_path / "a.txt"
+    f.write_text("x")
+    known = detectors.Finding("critical", "reputation", "reputation.known", {"family": "Test"})
+    monkeypatch.setitem(core.MODULES, "reputation", lambda sample: [known])
+    console = Console(online=True)
+    console.onecmd(f'analyze "{f}"')
+    console.onecmd("trust 1")
+    assert not trust.load()
+    trust.add(console.reports[0].sha256, "a.txt")
+    assert not core.analyze(f, online=True).trusted
+
+
+def test_damaged_trust_list_is_not_replaced(tmp_path):
+    path = i18n.config_file().with_name("trusted.json")
+    path.parent.mkdir(parents=True)
+    path.write_text("broken")
+    assert trust.load() == {}
+    with pytest.raises(ValueError):
+        trust.add("0" * 64, "a")
+    assert path.read_text() == "broken"
 
 
 # ------------------------------------------------------------------- languages

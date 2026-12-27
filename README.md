@@ -53,23 +53,36 @@ All texts are in `hexhound/i18n.py`. JSON keys and ids never change with the lan
 | lnk | The command a Windows shortcut really runs |
 | apk | Android apps: suspicious combinations of permissions, hidden code, signature |
 | jar | Java programs: running commands, encrypted code, remote control |
-| email | Saved emails (`.eml`): false sender, SPF/DKIM/DMARC results, misleading links, and every attachment |
-| zip | Programs, double extensions, password, bombs, and every file inside |
+| email | Saved emails (`.eml`, and `.msg` from Outlook): false sender, SPF/DKIM/DMARC results, misleading links, and every attachment |
+| zip | ZIP, RAR and 7z: programs, double extensions, password, bombs, and every file inside |
+| secrets | Passwords, private keys, access keys and recovery codes in plain text |
 | reputation | Hash on MalwareBazaar, only with `--online` |
 
 To use reputation, create a key at https://auth.abuse.ch and set `ABUSECH_AUTH_KEY`. Only the SHA-256 hash is sent. Check the abuse.ch terms before commercial use.
 
 ## Emails
 
-Save the message as an `.eml` file: in Thunderbird, File > Save As; in Gmail, the menu of the message > Download message. Do not open its links or attachments. HexHound opens nothing online and does not judge the text of the message, so a well written scam may get a low risk. Outlook `.msg` files are not read yet.
+Save the message as an `.eml` file: in Thunderbird, File > Save As; in Gmail, the menu of the message > Download message. Do not open its links or attachments. HexHound opens nothing online and does not judge the text of the message, so a well written scam may get a low risk.
 
-## ZIP files
+## ZIP, RAR and 7z files
 
-Each file inside is analyzed in memory, never extracted to disk, up to 3 levels deep, 2000 files and 200 MB. If something is left out, the report says the analysis is incomplete. Only the hash of the ZIP itself is looked up online.
+Each file inside is analyzed in memory, never extracted to disk, up to 3 levels deep, 2000 files and 200 MB. If something is left out, the report says the analysis is incomplete. Only the hash of the archive itself is looked up online.
+
+RAR is a closed format, so reading what is inside needs `bsdtar`, a free program. macOS and Arch Linux have it, and recent versions of Windows include it as `tar`. On Debian and Ubuntu, install `libarchive-tools`; on Fedora, `bsdtar`. It is also used for some 7z files: these are copied to a temporary file, still compressed, which is deleted right away. Without it, HexHound checks only the names and says so. Some old RAR files and archives split in parts cannot be read.
+
+## Passwords and keys in plain text
+
+These files are not malware, so they keep their risk, but any malware would look for them. HexHound marks them as `exposed` and says what kind of secret there is, **never the secret itself**. It recognizes password exports (CSV and JSON), private keys without a password, keys of services such as GitHub or AWS, `.env` and VPN settings, and recovery codes. It does not find every secret. The names of the files do appear in the reports, so think before sharing them.
+
+## Trusted files
+
+If an honest file always gets an alarm, trust it: `trust 3` in the console, with the number from the history, or `hexhound file.zip --trust`. From then on it shows as TRUSTED, goes to the end of the summary and does not change the exit code. It is still analyzed, and `show` tells the risk found.
+
+The trust is for that exact file, by its SHA-256: any change ends it, and it does not count inside other files. `trusted` shows the list and `untrust 1` removes one. The list stays on your computer. Only trust files when you know where they came from.
 
 ## Risk
 
-Each finding adds points: low 1, medium 3, high 5, critical 10. From 3 the risk is medium, from 8 it is high. In a ZIP, the riskiest file decides.
+Each finding adds points: low 1, medium 3, high 5, critical 10. From 3 the risk is medium, from 8 it is high. In an archive, the riskiest file decides.
 
 ## Add rules
 
@@ -85,7 +98,7 @@ python -m pytest
 ## Limits
 
 - Low risk **does not guarantee** that the file is safe. This does not replace an antivirus.
-- It does not look inside RAR, 7z or password-protected files, and does not validate digital signatures.
+- It does not look inside password-protected files, and does not validate digital signatures.
 - In `.apk` and `.jar` it reads permissions, names and calls, but does not follow the logic of the code. Obfuscated malware may get through.
 - Only handle real samples in an isolated virtual machine. To try it out, use the harmless EICAR file.
 - Your antivirus may react to the YARA rules or to EICAR. This is expected.

@@ -16,8 +16,8 @@ from .i18n import t
 out = Console(highlight=False)
 ACCENT = "#3fd9b4"
 RANKING_ROWS = 20
-RISK_STYLE = {"low": "bold green", "medium": "bold yellow", "high": "bold red"}
-SEVERITY_STYLE = {"info": "blue", "low": "cyan", "medium": "yellow", "high": "red",
+RISK_STYLE = {"low": "bold green", "medium": "bold yellow", "high": "bold red", "trusted": "bold blue"}
+SEVERITY_STYLE = {"info": "blue", "private": "bold magenta", "low": "cyan", "medium": "yellow", "high": "red",
                   "critical": "bold white on red"}
 STATE_STYLE = {"ok": "green", "error": "bold red", "na": "bright_black", "off": "bright_black"}
 
@@ -108,18 +108,30 @@ def show_report(report, verbose=False):
     if visible:
         out.print()
 
-    out.print(Text.assemble(t("report.risk"), (t(f"risk.{report.risk}"), RISK_STYLE[report.risk]),
+    out.print(Text.assemble(t("report.risk"), (t(f"risk.{report.level}"), RISK_STYLE[report.level]),
                             t("report.score", score=report.score)))
     if report.incomplete:
         out.print(Text(t("report.incomplete"), style="bold red"))
-    if report.risk == "low":
+    if report.trusted:
+        out.print(Text(t("report.trusted", risk=t(f"risk.{report.risk}"))))
+    elif report.risk == "low":
         out.print(Text(t("report.clean")))
 
 
-def finish(reports):
-    count = {risk: sum(r.risk == risk for r in reports) for risk in RISK_STYLE}
+def finish(reports, skipped=()):
+    if skipped:
+        out.print()
+        out.print(Text(t("report.skipped", count=len(skipped)), style="bold yellow"))
+        for path, reason in skipped:
+            out.print(Text(clean(f"  {path}: {reason}")))
+    count = {level: sum(r.level == level for r in reports) for level in RISK_STYLE}
     out.print()
     out.print(Text(t("report.done", count=len(reports), time=f"{sum(r.seconds for r in reports):.2f}", **count)))
+    exposed = sum(r.exposed for r in reports)
+    if exposed:
+        out.print(Text(t("report.exposed_count", count=exposed), style="bold magenta"))
+    if count["trusted"]:
+        out.print(Text(t("report.trusted_count", count=count["trusted"])))
 
 
 def summary(numbered, limit=None):
@@ -127,7 +139,7 @@ def summary(numbered, limit=None):
     numbered = list(numbered)
     shown = numbered[:limit]
     table(("#", t("col.risk"), t("col.score"), t("col.file"), t("col.reason")), [
-        (i, Text(t(f"risk.{r.risk}"), style=RISK_STYLE[r.risk]), r.score, r.path, main_reason(r))
+        (i, Text(t(f"risk.{r.level}"), style=RISK_STYLE[r.level]), r.score, r.path, main_reason(r))
         for i, r in shown])
     if len(numbered) > len(shown):
         out.print(Text(t("report.more", count=len(numbered) - len(shown)), style="bright_black"))

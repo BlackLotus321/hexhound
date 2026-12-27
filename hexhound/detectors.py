@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-from . import i18n
+from . import archives, i18n, outlook
 from .i18n import HexHoundError
 
 RULES_DIR = Path(__file__).resolve().parent / "rules"
@@ -118,7 +118,8 @@ def identify(data):
     if b"%PDF-" in data[:1024]:
         return "pdf", "pdf"
     if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
-        return "ole", "ole"
+        kind = "msg" if outlook.is_message(data) else "ole"
+        return kind, kind
     if data[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -311,7 +312,9 @@ def check_office(sample):
     kind, _ = identify(sample.data)
     if kind == "odf":
         return _check_odf(sample.data)
-    if kind not in ("ole", "ooxml", "rtf"):
+    # An Outlook message normally has no macros of its own, but a document may pretend to be one.
+    if kind not in ("ole", "ooxml", "rtf") and not (
+            kind == "msg" and "_VBA_PROJECT".encode("utf-16-le") in sample.data):
         return None
     findings = _check_ooxml_parts(sample.data) if kind == "ooxml" else []
     return findings + _check_macros(sample)
@@ -419,26 +422,26 @@ def check_pe(sample):
 
 
 def check_zip(sample):
-    if identify(sample.data)[0] != "zip":
+    kind, _ = identify(sample.data)
+    if kind not in ("zip", "rar", "7z"):
         return None
-    with zipfile.ZipFile(io.BytesIO(sample.data)) as archive:
-        entries = [e for e in archive.infolist() if not e.is_dir()]
+    entries = archives.list_entries(sample.data, kind)
     findings, programs, doubles = [], [], []
     for entry in entries:
-        parts = _split_name(entry.filename.split("/")[-1])
+        parts = _split_name(re.split(r"[\\/]", entry.name)[-1])
         if len(parts) > 1 and parts[-1] in EXECUTABLE_EXTENSIONS:
-            programs.append(entry.filename)
+            programs.append(entry.name)
             if len(parts) > 2 and parts[-2].strip() in HARMLESS_EXTENSIONS:
-                doubles.append(entry.filename)
+                doubles.append(entry.name)
     if doubles:
         findings.append(Finding("high", "zip", "zip.double_extension",
                                 {"names": ", ".join(doubles[:5])}, "T1036.007"))
     if programs:
         findings.append(Finding("medium", "zip", "zip.programs",
                                 {"names": ", ".join(programs[:5])}, "T1204.002"))
-    if any(e.flag_bits & 1 for e in entries):
+    if any(e.encrypted for e in entries):
         findings.append(Finding("medium", "zip", "zip.password", mitre="T1027.013"))
-    total = sum(e.file_size for e in entries)
+    total = sum(e.size for e in entries)
     if total > 1024 ** 3 and total > 100 * max(len(sample.data), 1):
         findings.append(Finding("high", "zip", "zip.bomb", {"size": f"{total / 1024 ** 3:.1f}"}, "T1499"))
     findings.append(Finding("info", "zip", "zip.entries", {"count": len(entries)}))

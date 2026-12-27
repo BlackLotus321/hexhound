@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import VERSION, core, i18n, ui
+from . import VERSION, core, i18n, trust, ui
 from .html_report import render
 from .i18n import HexHoundError, t
 
@@ -27,6 +27,7 @@ def build_parser():
     options.add_argument("--online", action="store_true", help=t("cli.online"))
     options.add_argument("--json", metavar="FILE", help=t("cli.json"))
     options.add_argument("--html", metavar="FILE", help=t("cli.html"))
+    options.add_argument("--trust", action="store_true", help=t("cli.trust"))
     options.add_argument("--lang", choices=list(i18n.LANGUAGES), help=t("cli.lang"))
     options.add_argument("--no-banner", action="store_true", help=t("cli.no_banner"))
     options.add_argument("--version", action="version", version=f"HexHound {VERSION}", help=t("cli.version"))
@@ -51,6 +52,10 @@ def parse_modules(text, parser):
     return resolved
 
 
+def _needs_attention(report):
+    return not report.trusted and (report.risk != "low" or report.incomplete or report.exposed)
+
+
 def main():
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -63,7 +68,9 @@ def main():
     # Without this, a forgotten name would overwrite the file to analyze.
     if args.html and Path(args.html).suffix.lower() not in (".html", ".htm"):
         parser.error(t("error.html_name"))
-    if not args.targets and (args.html or args.json):
+    if args.trust and any(Path(target).is_dir() for target in args.targets):
+        parser.error(t("error.trust_folder"))
+    if not args.targets and (args.html or args.json or args.trust):
         parser.error(t("error.no_target"))
     if not args.targets:
         from .console import Console
@@ -79,7 +86,7 @@ def main():
             ui.banner()
         ui.start()
 
-    reports, files, errors = [], [], 0
+    reports, files, skipped, errors = [], [], [], 0
     for target in args.targets:
         try:
             files += core.list_files(Path(target), args.recursive)
@@ -93,22 +100,23 @@ def main():
             try:
                 report = core.analyze(f, selected, args.online)
             except (OSError, HexHoundError) as e:
-                ui.error(f"{f}: {e}")
-                errors += 1
+                skipped.append((str(f), str(e)))
                 continue
             reports.append(report)
             # With many files, only the ones that deserve attention are shown in full.
             alone = len(files) == 1
-            if not json_only and (alone or args.verbose or report.risk != "low" or report.incomplete):
+            if not json_only and (alone or args.verbose or _needs_attention(report)):
                 ui.show_report(report, args.verbose)
 
     if json_only:
+        for path, reason in skipped:
+            ui.error(f"{path}: {reason}")
         print(core.to_json(reports))
     else:
         if len(reports) > 1:
             ui.ranking(enumerate(reports, 1))
-        ui.finish(reports)
-    for name, make in ((args.html, render), (None if json_only else args.json, core.to_json)):
+        ui.finish(reports, skipped)
+    for name, make in ((args.html, lambda r: render(r, skipped)), (None if json_only else args.json, core.to_json)):
         if not name:
             continue
         try:
@@ -119,10 +127,21 @@ def main():
             ui.error(e)
             errors += 1
 
-    worst = max((core.RISKS.index(r.risk) for r in reports), default=0)
+    if args.trust:
+        for report in reports:
+            try:
+                trust.add(report.sha256, Path(report.path).name)
+                if not json_only:
+                    ui.success(t("console.trusted", name=Path(report.path).name))
+            except (OSError, ValueError) as e:
+                ui.error(e)
+                errors += 1
+
+    judged = [r for r in reports if not r.trusted]
+    worst = max((core.RISKS.index(r.risk) for r in judged), default=0)
     if worst == 2:
         return 2
-    if errors or any(r.incomplete for r in reports):
+    if errors or skipped or any(r.incomplete for r in judged):
         return 3
     return worst
 
