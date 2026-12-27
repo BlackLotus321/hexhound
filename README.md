@@ -23,6 +23,7 @@ hexhound                             # interactive console
 hexhound invoice.docm                # direct analysis
 hexhound ~/Downloads -r -v           # folder, subfolders and details
 hexhound ~/Downloads --html r.html   # report for the browser, easy to print or share
+hexhound message.eml                 # saved email and its attachments
 hexhound attached.zip --json r.json  # report for other programs
 hexhound a.pdf -m type,yara,pdf      # only some modules
 hexhound a.pdf --lang pt             # one run in Portuguese
@@ -52,10 +53,15 @@ All texts are in `hexhound/i18n.py`. JSON keys and ids never change with the lan
 | lnk | The command a Windows shortcut really runs |
 | apk | Android apps: suspicious combinations of permissions, hidden code, signature |
 | jar | Java programs: running commands, encrypted code, remote control |
+| email | Saved emails (`.eml`): false sender, SPF/DKIM/DMARC results, misleading links, and every attachment |
 | zip | Programs, double extensions, password, bombs, and every file inside |
 | reputation | Hash on MalwareBazaar, only with `--online` |
 
 To use reputation, create a key at https://auth.abuse.ch and set `ABUSECH_AUTH_KEY`. Only the SHA-256 hash is sent. Check the abuse.ch terms before commercial use.
+
+## Emails
+
+Save the message as an `.eml` file: in Thunderbird, File > Save As; in Gmail, the menu of the message > Download message. Do not open its links or attachments. HexHound opens nothing online and does not judge the text of the message, so a well written scam may get a low risk. Outlook `.msg` files are not read yet.
 
 ## ZIP files
 

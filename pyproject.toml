@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hexhound"
-version = "0.5.0"
+version = "0.6.0"
 description = "Static analyzer for suspicious files, for the command line"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
-keywords = ["malware", "security", "static-analysis", "yara", "apk"]
+keywords = ["malware", "security", "static-analysis", "yara", "apk", "phishing"]
 classifiers = [
     "Environment :: Console",
     "Natural Language :: English",

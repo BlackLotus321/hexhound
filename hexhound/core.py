@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import VERSION, android, detectors, i18n, java, shortcut
+from . import VERSION, android, detectors, i18n, java, mail, shortcut
 from .i18n import HexHoundError
 
 MAX_SIZE = 100 * 1024 * 1024
@@ -20,7 +20,8 @@ RISKS = ["low", "medium", "high"]
 POINTS = {"info": 0, "low": 1, "medium": 3, "high": 5, "critical": 10}
 
 # Files that hold other files, and the module that must be on to look inside.
-CONTAINERS = {"zip": "zip", "apk": "apk", "jar": "jar", "ooxml": "office", "odf": "office"}
+CONTAINERS = {"zip": "zip", "apk": "apk", "jar": "jar", "ooxml": "office", "odf": "office",
+              "email": "email"}
 APPS = ("apk", "jar")
 
 # To add a module, write its function in detectors.py or in a file of its own, add it here
@@ -34,6 +35,7 @@ MODULES = {
     "lnk": shortcut.check_shortcut,
     "apk": android.check_apk,
     "jar": java.check_jar,
+    "email": mail.check_email,
     "zip": detectors.check_zip,
     "reputation": detectors.check_reputation,
 }
@@ -153,6 +155,19 @@ def _is_covered(name, kind):
                               or (name.startswith("res/") and not name.startswith("res/raw/")))
 
 
+def _attachments(data, budget, report):
+    try:
+        for name, content in mail.attachments(data):
+            if budget.files <= 0 or len(content) > budget.size:
+                report.partial = True
+                return
+            budget.files -= 1
+            budget.size -= len(content)
+            yield name, content
+    except Exception:  # malformed message
+        report.partial = True
+
+
 def _inner_files(data, kind, budget, report):
     """Yields (name, content) from an archive in memory. Nothing is written to disk."""
     try:
@@ -195,7 +210,9 @@ def _inspect(sample, report, selected, online, budget, location="", depth=0):
         if depth >= MAX_DEPTH:
             report.partial = True
         else:
-            for name, content in _inner_files(sample.data, kind, budget, report):
+            inner_files = (_attachments(sample.data, budget, report) if kind == "email"
+                           else _inner_files(sample.data, kind, budget, report))
+            for name, content in inner_files:
                 inner_location = f"{location} > {name}" if location else name
                 inner_kind, _ = detectors.identify(content)
                 if is_document:

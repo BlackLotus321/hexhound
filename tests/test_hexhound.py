@@ -8,8 +8,11 @@ import string
 import struct
 import subprocess
 import sys
+import time
 import zipfile
 import zlib
+from email import message_from_bytes, policy
+from email.message import EmailMessage
 from pathlib import Path
 
 import pytest
@@ -372,6 +375,115 @@ def test_java_program_inside_zip(tmp_path):
     f.write_bytes(make_zip({"invoice.jar": jar(A=java_class(EXEC, OPEN))}))
     found = next(x for x in core.analyze(f).findings if x.key == "jar.download_run")
     assert found.location == "invoice.jar"
+
+
+# --------------------------------------------------------------------- emails
+def message(sender="Ana <ana@example.com>", body="Hello", files=None, **headers):
+    mail = EmailMessage()
+    mail["From"], mail["To"], mail["Subject"] = sender, "me@example.org", "Test"
+    for name, value in headers.items():
+        mail[name.replace("_", "-")] = value
+    mail.set_content("text")
+    mail.add_alternative(body, subtype="html")
+    for name, content in (files or {}).items():
+        mail.add_attachment(content if isinstance(content, bytes) else content.encode(),
+                            maintype="application", subtype="octet-stream", filename=name)
+    return mail.as_bytes()
+
+
+PASS = "mx.example.org; spf=pass; dkim=pass; dmarc=pass"
+FAIL = "mx.example.org; spf=fail; dkim=none; dmarc=fail"
+
+
+@pytest.mark.parametrize("data", [
+    message(),
+    message(files={"photo.jpg": b"\xff\xd8\xff", "notes.pdf": "%PDF-1.4"}),
+    message("CTT <info@ctt.pt>", '<a href="https://www.ctt.pt/x">www.ctt.pt</a>', Authentication_Results=PASS),
+    message("Amazon <shop@amazon.es>", '<a href="https://amazon.es">Orders</a>', Authentication_Results=PASS),
+    message("Shop <news@shop.example>", '<a href="https://click.mailer.example/1">www.shop.example</a>',
+            Authentication_Results=PASS, Reply_To="help@support.example"),
+    message("Bpifrance Team <team@bpifrance.example>"),
+], ids=["simple", "attachments", "ctt", "amazon", "newsletter", "similar-word"])
+def test_normal_emails(scan, data):
+    assert scan("a.eml", data)[0] == "low"
+
+
+@pytest.mark.parametrize("sender,key", [
+    ('"support@paypal.com" <x@evil.example>', "email.false_address"),
+    ("Segurança Social <x@evil.example>", "email.false_name"),
+    ("Microsoft Support <x@outlook.com>", "email.false_name"),
+    ("Encomendas <info@ctt-entregas.example>", "email.similar_domain"),
+    ("Shop <x@xn--pypal-4ve.com>", "email.odd_letters"),
+])
+def test_false_senders(scan, sender, key):
+    assert key in scan("a.eml", message(sender))[1]
+
+
+@pytest.mark.parametrize("body,key", [
+    ('<a href="https://evil.example/login">https://www.cgd.pt</a>', "email.false_link"),
+    ('<a href="https://www.paypal.com@evil.example/">Pay</a>', "email.disguised_link"),
+    ('<a href="http://192.0.2.7/x">Pay</a>', "email.number_link"),
+    ('<a href="https://ctt.evil.example/">Pay</a>', "email.similar_link"),
+    ('<a href="https://evil.example/bank.apk">App</a>', "email.download_link"),
+    ('<form action="https://evil.example"><input type="password"></form>', "email.password_form"),
+])
+def test_dangerous_content(scan, body, key):
+    assert key in scan("a.eml", message(body=body))[1]
+
+
+def test_typical_scam_is_high_risk(scan):
+    data = message("CTT Expresso <x@evil.example>", '<a href="https://ctt.evil.example/pay">www.ctt.pt</a>',
+                   Authentication_Results=FAIL)
+    risk, keys = scan("a.eml", data)
+    assert risk == "high" and {"email.false_name", "email.not_verified", "email.false_link"} <= keys
+
+
+def test_only_the_first_server_is_trusted(scan):
+    data = b"Authentication-Results: mx.example.org; dmarc=fail\nAuthentication-Results: x; dmarc=pass\n" + message()
+    assert "email.not_verified" in scan("a.eml", data)[1]
+
+
+def test_attachments_are_analyzed(tmp_path):
+    inner = message(files={"b.zip": make_zip({"c.txt": EICAR})})
+    mail = EmailMessage()
+    mail["From"], mail["To"], mail["Subject"] = "a@example.com", "b@example.com", "Fwd"
+    mail.set_content("see")
+    mail.add_attachment(message_from_bytes(inner, policy=policy.default))
+    f = tmp_path / "a.eml"
+    f.write_bytes(mail.as_bytes())
+    report = core.analyze(f)
+    found = next(x for x in report.findings if x.key == "EICAR_Test")
+    assert report.risk == "high" and found.location == "message.eml > b.zip > c.txt" and not report.incomplete
+
+
+@pytest.mark.parametrize("name,content,key", [
+    ("invoice.pdf.exe", "x", "type.double_extension"),
+    ("invoice.iso", "x", "email.risky_attachment"),
+    ("login.html", '<form><input type="password"></form>', "email.dangerous_page"),
+    ("open.html", "<script>new Blob([atob('eA==')])</script>", "email.dangerous_page"),
+    ("page.html", "<p>Hi</p>", "email.page"),
+])
+def test_risky_attachments(scan, name, content, key):
+    assert key in scan("a.eml", message(files={name: content}))[1]
+
+
+def test_hostile_emails_do_not_block_the_analysis(tmp_path):
+    f = tmp_path / "a.eml"
+    start = time.perf_counter()
+    for data in (b"From: " + b"a." * 200_000 + b"\nTo: x\nSubject: x\n\nx",
+                 message(body='<a href="http://x.example">' + "a." * 200_000 + "</a>"),
+                 b"From: a@b.c\nTo: \xff\nSubject: =?x?q?=FF?=\nContent-Type: multipart/mixed\n\n--\n",
+                 b"From: a\nTo: b\nSubject: c\nContent-Type: text/html; charset=nope\n\n<a href='http://[x'>x</a>"):
+        f.write_bytes(data)
+        assert core.analyze(f).file_type == "email"
+    assert time.perf_counter() - start < 20
+
+
+def test_mailbox_with_many_messages_is_incomplete(tmp_path):
+    f = tmp_path / "inbox"
+    one = b"From a@example.com Sat Dec 26 10:00:00 2026\n" + message()
+    f.write_bytes(one + b"\n\n" + one)
+    assert core.analyze(f).incomplete
 
 
 # ---------------------------------------------------------- Windows shortcuts

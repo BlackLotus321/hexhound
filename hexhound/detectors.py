@@ -93,6 +93,18 @@ def _split_name(name):
     return name.lower().rstrip(". ").split(".")
 
 
+def _looks_like_email(start):
+    """Several email headers at the very beginning of a text."""
+    start = start.removeprefix(b"\xef\xbb\xbf")
+    if not re.match(rb"(?:From \S+[^\r\n]*\r?\n)?[A-Za-z][\w-]*:[^\r\n]*\r?\n", start):
+        return False
+    headers = re.split(rb"\r?\n\r?\n", start, maxsplit=1)[0]
+    names = {n.lower() for n in re.findall(rb"^([A-Za-z][\w-]*):", headers, re.M)}
+    return bool(names & {b"from", b"received"}) and len(names & {
+        b"from", b"received", b"to", b"subject", b"date", b"message-id", b"mime-version", b"return-path",
+        b"delivered-to", b"content-type", b"reply-to"}) >= 3
+
+
 def identify(data):
     """Returns (kind, label) from the content, not from the extension."""
     if not data:
@@ -101,6 +113,8 @@ def identify(data):
         return "pe", "pe"
     if data[:4] == b"\x7fELF":
         return "elf", "elf"
+    if _looks_like_email(data[:1024 * 1024]):
+        return "email", "email"
     if b"%PDF-" in data[:1024]:
         return "pdf", "pdf"
     if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":

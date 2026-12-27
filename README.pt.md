@@ -23,6 +23,7 @@ hexhound                             # consola interativa
 hexhound fatura.docm                 # análise direta
 hexhound ~/Downloads -r -v           # pasta, subpastas e detalhe
 hexhound ~/Downloads --html r.html   # relatório para o navegador, fácil de imprimir ou enviar
+hexhound mensagem.eml                # email guardado e os seus anexos
 hexhound anexo.zip --json r.json     # relatório para outros programas
 hexhound a.pdf -m tipo,yara,pdf      # só alguns módulos
 hexhound a.pdf --lang en             # uma execução em inglês
@@ -52,10 +53,15 @@ Todos os textos estão em `hexhound/i18n.py`. As chaves e os ids do JSON não mu
 | lnk | O comando que um atalho Windows executa mesmo |
 | apk | Apps Android: combinações suspeitas de permissões, código escondido, assinatura |
 | jar | Programas Java: executar comandos, código cifrado, controlo remoto |
+| email | Emails guardados (`.eml`): remetente falso, resultados de SPF/DKIM/DMARC, links enganadores e cada anexo |
 | zip | Programas, extensões duplas, palavra-passe, bombas e cada ficheiro lá dentro |
 | reputacao | Hash no MalwareBazaar, só com `--online` |
 
 Para usar a reputação, cria uma chave em https://auth.abuse.ch e define `ABUSECH_AUTH_KEY`. Só o hash SHA-256 é enviado. Confirma os termos da abuse.ch antes de uso comercial.
+
+## Emails
+
+Guarda a mensagem como ficheiro `.eml`: no Thunderbird, Ficheiro > Guardar como; no Gmail, o menu da mensagem > Transferir mensagem. Não abras os links nem os anexos. O HexHound não abre nada online e não avalia o texto da mensagem, por isso uma burla bem escrita pode dar risco baixo. Ainda não lê os ficheiros `.msg` do Outlook.
 
 ## Ficheiros ZIP
 
