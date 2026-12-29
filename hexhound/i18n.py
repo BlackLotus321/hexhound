@@ -115,6 +115,10 @@ TEXTS = {
         "html.totals": "{count} file(s) analyzed. High risk: {high}, medium: {medium}, low: {low}.",
         "html.low_omitted": "To keep the report short, low risk files are only listed in this table.",
         "html.modules": "Modules used",
+        "html.lookup": "See what other antivirus programs say",
+        "html.lookup_note": "Opens the browser and sends only the SHA-256, never the file. "
+                            "If nothing is found, that does not mean the file is safe. Do not upload private files: other people may get them.",
+        "report.lookup": "Second opinion (sends only the hash): {url}",
         "html.footer": "Automatic static analysis: the files were read, not run. A low risk does not "
                        "guarantee that a file is safe, and this report does not replace an antivirus.",
         "report.saved": "Report saved to {path}",
@@ -304,6 +308,10 @@ TEXTS = {
         "html.totals": "{count} ficheiro(s) analisado(s). Risco alto: {high}, médio: {medium}, baixo: {low}.",
         "html.low_omitted": "Para o relatório ficar curto, os ficheiros de risco baixo só aparecem nesta tabela.",
         "html.modules": "Módulos usados",
+        "html.lookup": "Ver o que dizem outros antivírus",
+        "html.lookup_note": "Abre o navegador e envia só o SHA-256, nunca o ficheiro. Se não encontrar nada, isso não quer dizer que o ficheiro seja seguro. "
+                            "Não envies ficheiros privados: outras pessoas podem ter acesso a eles.",
+        "report.lookup": "Segunda opinião (envia só o hash): {url}",
         "html.footer": "Análise estática automática: os ficheiros foram lidos, não executados. Um risco baixo não "
                        "garante que um ficheiro seja seguro, e este relatório não substitui um antivírus.",
         "report.saved": "Relatório guardado em {path}",

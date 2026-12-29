@@ -88,6 +88,13 @@ class Report:
     def incomplete(self):
         return self.partial or any(run.state == "error" for run in self.runs.values())
 
+    @property
+    def lookup_url(self):
+        """Page of this exact file on VirusTotal. Only the hash is in the address, and only a click opens it.
+
+        Empty for files with passwords or keys, so that nobody is led to upload them there."""
+        return "" if self.exposed else f"https://www.virustotal.com/gui/file/{self.sha256}"
+
     def to_dict(self):
         """Keys and ids never change; only the texts follow the current language."""
         findings = []

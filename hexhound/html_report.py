@@ -90,6 +90,10 @@ def _file_section(report, name, anchor):
     if report.inner_files:
         rows.append((t("report.inside"), text(t("report.inner_files", count=report.inner_files))))
     rows += [("MD5:", f"<code>{text(report.md5)}</code>"), ("SHA-256:", f"<code>{text(report.sha256)}</code>")]
+    if report.lookup_url:
+        rows.append(("VirusTotal:", f'<a href="{text(report.lookup_url)}" target="_blank" rel="noopener noreferrer">'
+                                    f'{text(t("html.lookup"))}</a><br><span class="soft">'
+                                    f'{text(t("html.lookup_note"))}</span>'))
     details = "".join(f"<dt>{text(label)}</dt><dd>{value}</dd>" for label, value in rows)
     messages = ""
     if report.incomplete:

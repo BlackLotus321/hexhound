@@ -117,6 +117,8 @@ def show_report(report, verbose=False):
         out.print(Text(t("report.trusted", risk=t(f"risk.{report.risk}"))))
     elif report.risk == "low":
         out.print(Text(t("report.clean")))
+    if report.level in ("medium", "high") and report.lookup_url:
+        out.print(Text(t("report.lookup", url=report.lookup_url)), soft_wrap=True)
 
 
 def finish(reports, skipped=()):

@@ -1068,7 +1068,31 @@ def test_html_report_neutralizes_the_sample(tmp_path):
     assert "&lt;script&gt;" in content and "&lt;img" in content
     tags = set(re.findall(r"<([a-z0-9]+)", content.split("</style>")[1]))
     assert not tags & {"img", "script", "iframe", "link", "object"}
-    assert not re.search(r'(?:src|href)="(?!#f)', content) and "default-src 'none'" in content
+    links = re.findall(r'(?:src|href)="(?!#f)([^"]*)', content)
+    assert links == [f"https://www.virustotal.com/gui/file/{report.sha256}"] and "default-src 'none'" in content
+
+
+def test_second_opinion_link(tmp_path, capsys):
+    f = tmp_path / "eicar.txt"
+    f.write_text(EICAR)
+    report = core.analyze(f)
+    ui.show_report(report)
+    assert report.lookup_url.endswith(report.sha256) and report.lookup_url in capsys.readouterr().out
+    assert f'href="{report.lookup_url}"' in render([report])
+
+    f.write_text("fine")
+    report = core.analyze(f)
+    ui.show_report(report)
+    assert "virustotal" not in capsys.readouterr().out and report.lookup_url in render([report])
+
+
+def test_no_second_opinion_link_for_exposed_secrets(tmp_path, capsys):
+    f = tmp_path / "id_rsa"
+    f.write_text("-----BEGIN RSA PRIVATE " + "KEY-----\n" + "A" * 200 + "\n-----END RSA PRIVATE " + "KEY-----\n")
+    report = core.analyze(f)
+    ui.show_report(report)
+    assert report.exposed and not report.lookup_url
+    assert "virustotal" not in (render([report]) + capsys.readouterr().out).lower()
 
 
 def test_html_lists_many_low_files_only_in_the_table(tmp_path):

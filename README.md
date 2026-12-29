@@ -89,6 +89,8 @@ All texts are in `hexhound/i18n.py`. JSON keys and ids never change with the lan
 
 To use reputation, create a key at https://auth.abuse.ch and set `ABUSECH_AUTH_KEY`. Only the SHA-256 hash is sent. Check the abuse.ch terms before commercial use.
 
+Without a key, the HTML report has a link to the VirusTotal page of each file, and the terminal shows it for medium and high risk. HexHound never opens it by itself, and the address only carries the SHA-256. If VirusTotal does not know the file, that does not mean it is safe. Do not upload private files there. Files with passwords or keys have no link.
+
 ## Emails
 
 Save the message as an `.eml` file: in Thunderbird, File > Save As; in Gmail, the menu of the message > Download message. Do not open its links or attachments. HexHound opens nothing online and does not judge the text of the message, so a well written scam may get a low risk.

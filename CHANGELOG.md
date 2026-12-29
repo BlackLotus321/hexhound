@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1
+
+- The HTML report links to the VirusTotal page of each file, without an account or key. The terminal shows the link for medium and high risk. Only the hash is sent, and only when you open it. Files with passwords or keys have no link.
+
 ## 0.9.0
 
 - Linux packages (`.deb` and Arch), TAR and compressed files, with their install scripts.

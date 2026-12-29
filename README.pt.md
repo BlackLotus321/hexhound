@@ -89,6 +89,8 @@ Todos os textos estão em `hexhound/i18n.py`. As chaves e os ids do JSON não mu
 
 Para usar a reputação, cria uma chave em https://auth.abuse.ch e define `ABUSECH_AUTH_KEY`. Só o hash SHA-256 é enviado. Confirma os termos da abuse.ch antes de uso comercial.
 
+Sem chave, o relatório HTML tem um link para a página de cada ficheiro no VirusTotal, e o terminal mostra-o nos riscos médio e alto. O HexHound nunca o abre sozinho, e o endereço só leva o SHA-256. Se o VirusTotal não conhecer o ficheiro, isso não quer dizer que seja seguro. Não envies ficheiros privados para lá. Os ficheiros com palavras-passe ou chaves não têm link.
+
 ## Emails
 
 Guarda a mensagem como ficheiro `.eml`: no Thunderbird, Ficheiro > Guardar como; no Gmail, o menu da mensagem > Transferir mensagem. Não abras os links nem os anexos. O HexHound não abre nada online e não avalia o texto da mensagem, por isso uma burla bem escrita pode dar risco baixo.
