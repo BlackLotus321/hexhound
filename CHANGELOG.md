@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+- Easy install with pipx.
+- `--watch FOLDER` analyzes every file that arrives, with notifications on Linux.
+- `--dolphin on` adds HexHound to the right-click menu of the KDE file manager, and `--open` shows the report in the browser.
+- Your own YARA rules go in `~/.config/hexhound/rules/` and survive updates.
+
 ## 0.7.2
 
 - RAR files can also be read with 7-Zip, for Windows systems where the included `tar` does not read them.

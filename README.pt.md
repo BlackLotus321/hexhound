@@ -1,20 +1,22 @@
 # HexHound
 
-*[English](README.md)*
+*[English](https://github.com/BlackLotus321/hexhound/blob/main/README.md)*
 
 Analisador de ficheiros suspeitos para a linha de comandos. Lê o ficheiro, **nunca o executa**, e explica em português ou inglês o que encontrou.
 
-![O HexHound no terminal](docs/screenshot.pt.png)
+![O HexHound no terminal](https://raw.githubusercontent.com/BlackLotus321/hexhound/main/docs/screenshot.pt.png)
 
 ## Instalar
 
-Precisa de Python 3.10 ou mais recente.
+Precisa de Python 3.10 ou mais recente. A forma mais simples é o [pipx](https://pipx.pypa.io), que mantém o HexHound separado dos teus outros programas:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -e .
+pipx install git+https://github.com/BlackLotus321/hexhound
 ```
+
+Para teres o pipx: `sudo pacman -S python-pipx` em Arch, `sudo apt install pipx` em Debian e Ubuntu, `brew install pipx` em macOS, `python -m pip install --user pipx` em Windows. Se depois o comando `hexhound` não for encontrado, corre `pipx ensurepath` e abre um terminal novo.
+
+Atualiza com `pipx upgrade hexhound` e remove com `pipx uninstall hexhound`. Para mexer no código, vê [CONTRIBUTING.md](https://github.com/BlackLotus321/hexhound/blob/main/CONTRIBUTING.md).
 
 ## Usar
 
@@ -34,6 +36,14 @@ Numa pasta, o HexHound só mostra por completo os ficheiros que merecem atençã
 Na consola, escreve `ajuda`. `exportar relatorio.html` guarda a sessão. Em Linux e macOS, a tecla TAB completa comandos e caminhos.
 
 Códigos de saída: `0` risco baixo, `1` médio, `2` alto, `3` erro ou análise incompleta.
+
+## Vigiar uma pasta
+
+`hexhound --watch ~/Downloads` analisa cada ficheiro que chega, até carregares em Ctrl+C. Os que já lá estavam ficam como estão. Em Linux recebes também uma notificação quando um ficheiro merece atenção. Avisa, mas não bloqueia nem apaga nada: espera pelo resultado antes de abrires o ficheiro.
+
+## Botão direito no Dolphin
+
+No KDE, `hexhound --dolphin on` junta "Analisar com o HexHound" ao menu dos ficheiros e pastas, e mostra o relatório no navegador. `--dolphin off` retira-o. Noutros sistemas, `hexhound ficheiro --open` faz o mesmo a partir do terminal. A página fica na pasta de cache, só para o teu utilizador, e a seguinte substitui-a.
 
 ## Idioma
 
@@ -86,7 +96,7 @@ Cada achado soma pontos: baixa 1, média 3, alta 5, crítica 10. A partir de 3 o
 
 ## Acrescentar regras
 
-Põe um ficheiro `.yar` em `hexhound/rules/`. Em `meta`, usa `severity`, `mitre` e `title`, `description` e `advice`. Junta `_en` ou `_pt` a estes três para os traduzir.
+Põe um ficheiro `.yar` em `~/.config/hexhound/rules/` (em Windows, `%APPDATA%\hexhound\rules`). Fica lá quando atualizas. Em `meta`, usa `severity`, `mitre` e `title`, `description` e `advice`. Junta `_en` ou `_pt` a estes três para os traduzir.
 
 ## Testes
 
@@ -105,8 +115,8 @@ python -m pytest
 
 ## Contribuir
 
-Ideias, regras e traduções são bem-vindas: vê [CONTRIBUTING.md](CONTRIBUTING.md). Para problemas de segurança, vê [SECURITY.md](SECURITY.md). Nunca envies malware, só o SHA-256.
+Ideias, regras e traduções são bem-vindas: vê [CONTRIBUTING.md](https://github.com/BlackLotus321/hexhound/blob/main/CONTRIBUTING.md). Para problemas de segurança, vê [SECURITY.md](https://github.com/BlackLotus321/hexhound/blob/main/SECURITY.md). Nunca envies malware, só o SHA-256.
 
 ## Licença
 
-Software livre com a licença [GNU GPL 3.0 ou posterior](LICENSE). Podes usar, estudar, alterar e partilhar, também comercialmente. Se o distribuíres, alterado ou não, tens de manter a mesma licença e disponibilizar o código. Não tem garantia.
+Software livre com a licença [GNU GPL 3.0 ou posterior](https://github.com/BlackLotus321/hexhound/blob/main/LICENSE). Podes usar, estudar, alterar e partilhar, também comercialmente. Se o distribuíres, alterado ou não, tens de manter a mesma licença e disponibilizar o código. Não tem garantia.

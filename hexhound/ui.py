@@ -4,6 +4,7 @@ import random
 import re
 from contextlib import contextmanager
 from datetime import datetime
+from pathlib import Path
 
 from rich.console import Console
 from rich.table import Table
@@ -150,6 +151,16 @@ def ranking(numbered):
     out.print()
     out.print(Text(t("report.ranking"), style="bold"))
     summary(sorted(numbered, key=lambda item: by_risk(item[1])), limit=RANKING_ROWS)
+
+
+def watch_line(report):
+    """One line for each file that arrives."""
+    line = Text.assemble((f"{datetime.now():%H:%M:%S}  ", "bright_black"),
+                         (f"{t(f'risk.{report.level}'):<10}", RISK_STYLE[report.level]), clean(Path(report.path).name))
+    reason = main_reason(report)
+    if reason:
+        line.append(f"  {clean(reason)}", style="bold")
+    out.print(line)
 
 
 @contextmanager

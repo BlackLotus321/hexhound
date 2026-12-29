@@ -117,6 +117,17 @@ class Console(cmd.Cmd):
     def complete_analyze(self, text, *_):
         return [p + ("/" if Path(p).is_dir() else "") for p in glob.glob(glob.escape(text) + "*")]
 
+    def do_watch(self, line):
+        from .cli import watch_folder
+        folder = self._split(line)
+        recursive = "-r" in folder
+        folder = [f for f in folder if f != "-r"]
+        if len(folder) != 1:
+            return self._usage("watch")
+        watch_folder(folder[0], recursive, self.active, self.online)
+
+    complete_watch = complete_analyze
+
     def do_history(self, _):
         if not self.reports:
             return ui.info(t("console.empty"))

@@ -74,6 +74,10 @@ class Report:
         return any(f.severity == "private" for f in self.findings)
 
     @property
+    def needs_attention(self):
+        return not self.trusted and (self.risk != "low" or self.incomplete or self.exposed)
+
+    @property
     def level(self):
         """What to show: the risk, unless the user trusts this exact file."""
         return "trusted" if self.trusted else self.risk

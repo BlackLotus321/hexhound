@@ -20,6 +20,13 @@ from . import archives, i18n, outlook
 from .i18n import HexHoundError
 
 RULES_DIR = Path(__file__).resolve().parent / "rules"
+
+
+def user_rules_dir():
+    """Rules of the user, kept apart so that an update does not delete them."""
+    return i18n.config_file().with_name("rules")
+
+
 DECOMPRESSION_LIMIT = 20 * 1024 * 1024
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 
@@ -179,8 +186,8 @@ def _compile_rules():
     if not files:
         raise HexHoundError("error.no_rules")
     compiler = yara_x.Compiler()
-    for f in files:
-        compiler.new_namespace(f.stem)
+    for f in files + sorted(user_rules_dir().glob("*.yar")):
+        compiler.new_namespace(str(f))
         compiler.add_source(f.read_text(encoding="utf-8"), origin=f.name)
     return compiler.build()
 

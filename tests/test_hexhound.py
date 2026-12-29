@@ -21,7 +21,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from hexhound import archives, core, detectors, i18n, trust, ui  # noqa: E402
+from hexhound import archives, core, desktop, detectors, i18n, trust, ui, watch  # noqa: E402
 from hexhound.android import parse_manifest  # noqa: E402
 from hexhound.console import Console  # noqa: E402
 from hexhound.html_report import render  # noqa: E402
@@ -971,6 +971,102 @@ def test_html_never_overwrites_the_sample(tmp_path):
     assert f.read_text() == "fine"
 
 
+# --------------------------------------------------------- watching a folder
+def test_watcher_reports_only_finished_new_files(tmp_path):
+    (tmp_path / "old.txt").write_text("old")
+    watcher = watch.Watcher(tmp_path)
+    assert watcher.poll() == []
+    (tmp_path / "new.zip.part").write_text("half")
+    (tmp_path / "new.zip").write_text("")
+    assert watcher.poll() == watcher.poll() == []
+    (tmp_path / "new.zip.part").replace(tmp_path / "new.zip")
+    assert watcher.poll() == []  # it may still be growing
+    (tmp_path / "new.zip").write_text("half and more")
+    assert watcher.poll() == []
+    assert watcher.poll() == [tmp_path / "new.zip"]
+    assert watcher.poll() == []
+    (tmp_path / "old.txt").write_text("changed later")
+    watcher.poll()
+    assert watcher.poll() == [tmp_path / "old.txt"]
+
+
+def test_watcher_subfolders(tmp_path):
+    (tmp_path / "sub").mkdir()
+    plain, deep = watch.Watcher(tmp_path), watch.Watcher(tmp_path, recursive=True)
+    (tmp_path / "sub" / "a.txt").write_text("x")
+    plain.poll(), deep.poll()
+    assert plain.poll() == [] and deep.poll() == [tmp_path / "sub" / "a.txt"]
+
+
+def test_watch_warns_only_about_files_that_need_attention(tmp_path, monkeypatch, capsys):
+    from hexhound import cli
+    sent = []
+    monkeypatch.setattr(watch, "notify", lambda *message: sent.append(message))
+
+    def follow(folder, recursive, handle):
+        for name, text in (("a.txt", "fine"), ("b.txt", EICAR)):
+            (tmp_path / name).write_text(text)
+            handle(tmp_path / name)
+        handle(tmp_path / "gone.txt")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(watch, "follow", follow)
+    assert cli.watch_folder(tmp_path, False) == 0
+    output = capsys.readouterr().out
+    assert "a.txt" in output and output.count("SHA-256:") == 1
+    assert len([m for m in sent if "b.txt" in m[1]]) == 1 and not any("a.txt" in m[1] for m in sent)
+    with pytest.raises(i18n.HexHoundError):
+        cli.watch_folder(tmp_path / "missing", False)
+
+
+def test_notification_escapes_the_name(monkeypatch):
+    calls = []
+    monkeypatch.setattr(watch.shutil, "which", lambda name: "/usr/bin/notify-send")
+    monkeypatch.setattr(watch.os, "name", "posix")
+    monkeypatch.setattr(watch.subprocess, "run", lambda command, **_: calls.append(command))
+    watch.notify("Title", '<a href="http://evil.example">x</a>')
+    assert "<" not in calls[0][-1] and calls[0][-3] == "--"
+
+
+# ------------------------------------------------------------------- desktop
+def test_dolphin_menu(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setattr(desktop, "_command", lambda: ["/home/a b$/100%/hexhound"])
+    path = desktop.install_menu()
+    text = path.read_text(encoding="utf-8")
+    assert path == tmp_path / "kio" / "servicemenus" / "hexhound.desktop"
+    assert "Name=Analyze with HexHound" in text and "Name[pt]=Analisar com o HexHound" in text
+    assert r'Exec="/home/a b\\$/100%%/hexhound" --no-banner --open -- %F' in text
+    if os.name == "posix":
+        assert os.access(path, os.X_OK)
+    desktop.remove_menu()
+    desktop.remove_menu()
+    assert not path.exists()
+
+
+def test_open_report(tmp_path, monkeypatch):
+    opened = []
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(desktop.webbrowser, "open", lambda address: opened.append(address) or True)
+    for content in ("first", "second"):
+        path, _ = desktop.open_report(content)
+    assert path.read_text() == "second" and opened[0].startswith("file://")
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_rules_of_the_user(scan):
+    folder = detectors.user_rules_dir()
+    folder.mkdir(parents=True)
+    (folder / "base.yar").write_text('rule Mine { meta: title = "My rule" strings: $a = "banana" condition: $a }')
+    detectors._compile_rules.cache_clear()
+    try:
+        assert "Mine" in scan("a.txt", "a banana")[1] and scan("b.txt", EICAR)[0] == "high"
+    finally:
+        detectors._compile_rules.cache_clear()
+
+
 # ---------------------------------------------------------------- command line
 def run(*args):
     return subprocess.run([sys.executable, "-m", "hexhound", *map(str, args)], capture_output=True,
@@ -993,4 +1089,5 @@ def test_command_line_help_and_errors(tmp_path):
     assert "uso: hexhound" in run("--help", "--lang", "pt").stdout
     assert run(tmp_path / "missing").returncode == 3
     assert run("--lang", "xx").returncode == 2
+    assert run("--watch", tmp_path, "file").returncode == 2 and run("--watch", tmp_path / "missing").returncode == 3
     assert run("x", "-m", "nope").returncode == 2

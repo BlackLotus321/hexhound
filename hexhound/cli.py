@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import VERSION, core, i18n, trust, ui
+from . import VERSION, core, desktop, i18n, trust, ui, watch
 from .html_report import render
 from .i18n import HexHoundError, t
 
@@ -27,6 +27,9 @@ def build_parser():
     options.add_argument("--online", action="store_true", help=t("cli.online"))
     options.add_argument("--json", metavar="FILE", help=t("cli.json"))
     options.add_argument("--html", metavar="FILE", help=t("cli.html"))
+    options.add_argument("--open", action="store_true", help=t("cli.open"))
+    options.add_argument("--watch", metavar="FOLDER", help=t("cli.watch"))
+    options.add_argument("--dolphin", choices=("on", "off"), help=t("cli.dolphin"))
     options.add_argument("--trust", action="store_true", help=t("cli.trust"))
     options.add_argument("--lang", choices=list(i18n.LANGUAGES), help=t("cli.lang"))
     options.add_argument("--no-banner", action="store_true", help=t("cli.no_banner"))
@@ -52,8 +55,50 @@ def parse_modules(text, parser):
     return resolved
 
 
-def _needs_attention(report):
-    return not report.trusted and (report.risk != "low" or report.incomplete or report.exposed)
+def watch_folder(folder, recursive, selected=None, online=False):
+    """Analyzes what arrives in a folder until the user presses Ctrl+C."""
+    folder = Path(folder).expanduser()
+    if not folder.is_dir():
+        raise HexHoundError("error.not_folder", path=folder)
+
+    def handle(path):
+        try:
+            report = core.analyze(path, selected, online)
+        except HexHoundError as e:  # for example, too big
+            ui.error(f"{path}: {e}")
+            watch.notify(t("watch.skipped"), f"{ui.clean(path.name)}: {e}")
+            return
+        except OSError:  # deleted or moved before it could be read
+            return
+        ui.watch_line(report)
+        if report.needs_attention:
+            ui.show_report(report)
+            title = t("watch.alert", risk=t(f"risk.{report.risk}")) if report.risk != "low" else t("watch.notice")
+            watch.notify(title, f"{ui.clean(path.name)}: {ui.clean(core.main_reason(report))}")
+
+    ui.info(t("watch.started", path=folder))
+    try:
+        watch.follow(folder, recursive, handle)
+        ui.error(t("watch.gone", path=folder))
+        return 3
+    except KeyboardInterrupt:
+        ui.out.print()
+        ui.info(t("watch.stopped"))
+        return 0
+
+
+def dolphin_menu(state):
+    try:
+        if state == "on":
+            ui.success(t("desktop.installed", path=desktop.install_menu()))
+            ui.info(t("desktop.reopen"))
+        else:
+            desktop.remove_menu()
+            ui.success(t("desktop.removed"))
+        return 0
+    except OSError as e:
+        ui.error(e)
+        return 3
 
 
 def main():
@@ -65,14 +110,18 @@ def main():
     parser = build_parser()
     args = parser.parse_args()
 
+    if args.dolphin:
+        return dolphin_menu(args.dolphin)
+    if args.watch and (args.targets or args.html or args.json or args.trust or args.open):
+        parser.error(t("error.watch_alone"))
     # Without this, a forgotten name would overwrite the file to analyze.
     if args.html and Path(args.html).suffix.lower() not in (".html", ".htm"):
         parser.error(t("error.html_name"))
     if args.trust and any(Path(target).is_dir() for target in args.targets):
         parser.error(t("error.trust_folder"))
-    if not args.targets and (args.html or args.json or args.trust):
+    if not args.targets and (args.html or args.json or args.trust or args.open):
         parser.error(t("error.no_target"))
-    if not args.targets:
+    if not args.targets and not args.watch:
         from .console import Console
         if not args.no_banner:
             ui.banner()
@@ -85,6 +134,12 @@ def main():
         if not args.no_banner:
             ui.banner()
         ui.start()
+    if args.watch:
+        try:
+            return watch_folder(args.watch, args.recursive, selected, args.online)
+        except HexHoundError as e:
+            ui.error(e)
+            return 3
 
     reports, files, skipped, errors = [], [], [], 0
     for target in args.targets:
@@ -105,7 +160,7 @@ def main():
             reports.append(report)
             # With many files, only the ones that deserve attention are shown in full.
             alone = len(files) == 1
-            if not json_only and (alone or args.verbose or _needs_attention(report)):
+            if not json_only and (alone or args.verbose or report.needs_attention):
                 ui.show_report(report, args.verbose)
 
     if json_only:
@@ -123,6 +178,15 @@ def main():
             Path(name).write_text(make(reports), encoding="utf-8")
             if not json_only:
                 ui.info(t("report.saved", path=name))
+        except OSError as e:
+            ui.error(e)
+            errors += 1
+
+    if args.open:
+        try:
+            path, opened = desktop.open_report(render(reports, skipped))
+            if not opened:
+                ui.info(t("report.saved", path=path))
         except OSError as e:
             ui.error(e)
             errors += 1

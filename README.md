@@ -1,20 +1,22 @@
 # HexHound
 
-*[Português](README.pt.md)*
+*[Português](https://github.com/BlackLotus321/hexhound/blob/main/README.pt.md)*
 
 Analyzer for suspicious files, for the command line. It reads the file, **never runs it**, and explains what it found in English or Portuguese.
 
-![HexHound in the terminal](docs/screenshot.png)
+![HexHound in the terminal](https://raw.githubusercontent.com/BlackLotus321/hexhound/main/docs/screenshot.png)
 
 ## Install
 
-Needs Python 3.10 or newer.
+Needs Python 3.10 or newer. The simplest way is [pipx](https://pipx.pypa.io), which keeps HexHound apart from your other programs:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -e .
+pipx install git+https://github.com/BlackLotus321/hexhound
 ```
+
+To get pipx: `sudo pacman -S python-pipx` on Arch, `sudo apt install pipx` on Debian and Ubuntu, `brew install pipx` on macOS, `python -m pip install --user pipx` on Windows. If the command `hexhound` is not found afterwards, run `pipx ensurepath` and open a new terminal.
+
+Update with `pipx upgrade hexhound` and remove with `pipx uninstall hexhound`. To work on the code, see [CONTRIBUTING.md](https://github.com/BlackLotus321/hexhound/blob/main/CONTRIBUTING.md).
 
 ## Use
 
@@ -34,6 +36,14 @@ With a folder, HexHound shows in full only the files that deserve attention, and
 In the console, type `help`. `export report.html` saves the session. On Linux and macOS, TAB completes commands and paths.
 
 Exit codes: `0` low risk, `1` medium, `2` high, `3` error or incomplete analysis.
+
+## Watch a folder
+
+`hexhound --watch ~/Downloads` analyzes every file that arrives, until you press Ctrl+C. Files that were already there are left alone. On Linux you also get a desktop notification when a file deserves attention. It warns you, but does not block or delete anything: wait for the result before opening the file.
+
+## Right-click in Dolphin
+
+On KDE, `hexhound --dolphin on` adds "Analyze with HexHound" to the menu of files and folders, and shows the report in the browser. `--dolphin off` removes it. In other systems, `hexhound file --open` does the same from the terminal. The page is kept in the cache folder, only for your user, and the next one replaces it.
 
 ## Language
 
@@ -86,7 +96,7 @@ Each finding adds points: low 1, medium 3, high 5, critical 10. From 3 the risk 
 
 ## Add rules
 
-Put a `.yar` file in `hexhound/rules/`. In `meta`, use `severity`, `mitre` and `title`, `description` and `advice`. Add `_en` or `_pt` to those last three to translate them.
+Put a `.yar` file in `~/.config/hexhound/rules/` (on Windows, `%APPDATA%\hexhound\rules`). It stays there when you update. In `meta`, use `severity`, `mitre` and `title`, `description` and `advice`. Add `_en` or `_pt` to those last three to translate them.
 
 ## Tests
 
@@ -105,8 +115,8 @@ python -m pytest
 
 ## Contribute
 
-Ideas, rules and translations are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). For security problems, see [SECURITY.md](SECURITY.md). Never send malware, only its SHA-256.
+Ideas, rules and translations are welcome: see [CONTRIBUTING.md](https://github.com/BlackLotus321/hexhound/blob/main/CONTRIBUTING.md). For security problems, see [SECURITY.md](https://github.com/BlackLotus321/hexhound/blob/main/SECURITY.md). Never send malware, only its SHA-256.
 
 ## License
 
-Free software under the [GNU GPL 3.0 or later](LICENSE). You can use, study, change and share it, also commercially. If you distribute it, changed or not, you must keep the same license and provide the source code. It comes with no warranty.
+Free software under the [GNU GPL 3.0 or later](https://github.com/BlackLotus321/hexhound/blob/main/LICENSE). You can use, study, change and share it, also commercially. If you distribute it, changed or not, you must keep the same license and provide the source code. It comes with no warranty.
