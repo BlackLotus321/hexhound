@@ -9,6 +9,7 @@ import os
 import re
 import urllib.parse
 import urllib.request
+import warnings
 import zipfile
 import zlib
 from collections import Counter
@@ -16,7 +17,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-from . import archives, i18n, outlook
+from . import archives, i18n, outlook, programs
 from .i18n import HexHoundError
 
 RULES_DIR = Path(__file__).resolve().parent / "rules"
@@ -414,6 +415,55 @@ def check_pdf(sample):
     return findings
 
 
+KERNEL_LIBRARIES = {"ntoskrnl.exe", "hal.dll", "ndis.sys", "fltmgr.sys", "wdfldr.sys", "win32k.sys", "tdi.sys"}
+
+
+def self_extracting(data):
+    """(kind, archive) inside a Windows program that extracts itself, or None."""
+    if data[:2] != b"MZ":
+        return None
+    import pefile
+    try:
+        with pefile.PE(data=data, fast_load=True) as pe:
+            start = pe.get_overlay_data_start_offset()
+            directories = pe.OPTIONAL_HEADER.DATA_DIRECTORY
+            signature = directories[4].VirtualAddress if len(directories) > 4 and directories[4].Size else 0
+    except Exception:  # the pe module notes the error
+        return None
+    if start is None:
+        return None
+    return archives.find_embedded(data, start, signature if signature > start else len(data))
+
+
+def hidden_programs(data):
+    """[(name, content)] of the programs in the resources of a Windows program."""
+    import pefile
+    try:
+        with pefile.PE(data=data, fast_load=True) as pe:
+            pe.parse_data_directories([pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]])
+            return programs.hidden_programs(pe, data)
+    except Exception:  # the pe module notes the error
+        return []
+
+
+def signer(signature):
+    """(name, whether the author vouches for himself) from an Authenticode signature, or None."""
+    from cryptography.hazmat.primitives.serialization import pkcs7
+    from cryptography.x509.oid import NameOID
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            certificates = pkcs7.load_der_pkcs7_certificates(programs.trim_signature(signature))
+        issuers = {c.issuer for c in certificates if c.issuer != c.subject}
+        # The ones that did not issue any other. An authority comes with the certificates it issued.
+        last = [c for c in certificates if c.subject not in issuers]
+        chosen = next((c for c in last if c.issuer == c.subject), None) or last[0]
+        names = chosen.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+        return (str(names[0].value) if names else chosen.subject.rfc4514_string())[:100], chosen.issuer == chosen.subject
+    except Exception:  # unusual or damaged signature
+        return None
+
+
 def check_pe(sample):
     if sample.data[:2] != b"MZ":
         return None
@@ -459,21 +509,46 @@ def check_pe(sample):
                 findings.append(Finding("medium", "pe", "pe.dotnet_loader", mitre="T1620"))
         if b"MEI\014\013\012\013\016" in sample.data[-4096:]:
             findings.append(Finding("low", "pe", "pe.pyinstaller", mitre="T1027.002"))
+
+        libraries = {dll.dll.decode("latin-1").lower() for dll in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []) if dll.dll}
+        is_driver = pe.OPTIONAL_HEADER.Subsystem == 1 and bool(libraries & KERNEL_LIBRARIES)
+        if is_driver:
+            findings.append(Finding("low", "pe", "pe.driver"))
+        signed = False
         if len(directories) > 4 and directories[4].Size:
-            findings.append(Finding("info", "pe", "pe.signed"))
+            start = directories[4].VirtualAddress
+            who = signer(sample.data[start + 8:start + directories[4].Size])
+            if not programs.signature_matches(pe, sample.data):
+                findings.append(Finding("high", "pe", "pe.false_signature", {"name": who[0] if who else "?"}, "T1036.001"))
+            elif who is None:
+                findings.append(Finding("info", "pe", "pe.signed"))
+            elif not who[1]:
+                signed = True
+                findings.append(Finding("info", "pe", "pe.signed_by", {"name": who[0]}))
+            elif is_driver:
+                findings.append(Finding("medium", "pe", "pe.driver_self_signed", {"name": who[0]}, "T1553.002"))
+            else:
+                findings.append(Finding("low", "pe", "pe.self_signed", {"name": who[0]}, "T1553.002"))
         else:
-            findings.append(Finding("low", "pe", "pe.unsigned"))
+            findings.append(Finding("low", "pe", "pe.driver_unsigned" if is_driver else "pe.unsigned"))
+        findings += [Finding(severity, "pe", key, values, mitre)
+                     for severity, key, values, mitre in programs.behaviors(pe, sample.data, signed)]
     finally:
         pe.close()
     return findings
 
 
 def check_zip(sample):
-    kind, _ = identify(sample.data)
+    kind, data = identify(sample.data)[0], sample.data
+    unpacker = self_extracting(data)
+    if unpacker:
+        kind, data = unpacker
     if kind not in ("zip", "rar", "7z"):
         return None
-    entries = archives.list_entries(sample.data, kind)
+    entries = archives.list_entries(data, kind)
     findings, programs, doubles = [], [], []
+    if unpacker:
+        findings.append(Finding("info", "zip", "zip.self_extracting"))
     for entry in entries:
         parts = _split_name(re.split(r"[\\/]", entry.name)[-1])
         if len(parts) > 1 and parts[-1] in EXECUTABLE_EXTENSIONS:
@@ -487,7 +562,8 @@ def check_zip(sample):
         findings.append(Finding("high", "zip", "zip.double_extension",
                                 {"names": ", ".join(doubles[:5])}, "T1036.007"))
     if programs:
-        findings.append(Finding("medium", "zip", "zip.programs",
+        # Unpacking programs is what every installer does.
+        findings.append(Finding("low" if unpacker else "medium", "zip", "zip.programs",
                                 {"names": ", ".join(programs[:5])}, "T1204.002"))
     if any(e.encrypted for e in entries):
         findings.append(Finding("medium", "zip", "zip.password", mitre="T1027.013"))

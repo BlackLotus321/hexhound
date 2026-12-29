@@ -98,6 +98,8 @@ TEXTS = {
         "report.incomplete": "Incomplete analysis: part of the file could not be analyzed, so the risk may be higher.",
         "report.clean": "No signs of malware found. This does not guarantee that the file is safe.",
         "report.trusted": "You chose to trust this exact file. Risk found by HexHound: {risk}.",
+        "report.inside_risks": "Risk of the {count} files inside. High: {high}, medium: {medium}, low: {low}",
+        "report.git_ignored": "Left out: {count} internal Git file(s). Hooks in use are analyzed.",
         "report.skipped": "Not analyzed: {count} file(s)",
         "report.exposed_count": "With passwords or keys in plain text: {count}.",
         "report.trusted_count": "Trusted by you: {count}.",
@@ -291,6 +293,8 @@ TEXTS = {
         "report.incomplete": "Análise incompleta: parte do ficheiro não pôde ser analisada, o risco pode ser maior.",
         "report.clean": "Não encontrei sinais de malware. Isto não garante que o ficheiro seja seguro.",
         "report.trusted": "Escolheste confiar neste ficheiro exato. Risco encontrado pelo HexHound: {risk}.",
+        "report.inside_risks": "Risco dos {count} ficheiros lá dentro. Alto: {high}, médio: {medium}, baixo: {low}",
+        "report.git_ignored": "Deixados de fora: {count} ficheiro(s) internos do Git. Os hooks em uso são analisados.",
         "report.skipped": "Por analisar: {count} ficheiro(s)",
         "report.exposed_count": "Com palavras-passe ou chaves à vista: {count}.",
         "report.trusted_count": "De confiança: {count}.",
@@ -449,6 +453,67 @@ FINDINGS = {
         "pe.keylogging": ("Functions to record keystrokes", "{names}",
                           "Do not run it without checking its source."),
         "pe.downloads": ("Downloads files from the Internet", "URLDownloadToFile", ""),
+        "pe.false_signature": (
+            "The signature does not belong to this program",
+            "Name in it: {name}. It was copied from another program, or this one was changed after being signed.",
+            "Do not run it. Download it again from the official site.",
+        ),
+        "pe.hidden_program": (
+            "Carries another program inside",
+            "{names}. It was analyzed too. Some installers do this, and also malware that unpacks itself.",
+            "Do not run it without checking its source.",
+        ),
+        "pe.remote_commands": (
+            "Uses the Internet and the command line",
+            "{names}, cmd.exe. Together they allow someone far away to give orders to the computer.",
+            "Normal in remote access tools that you installed yourself. If not, do not run it.",
+        ),
+        "pe.online_service": (
+            "Windows service that uses the Internet",
+            "{names}. Services run in the background, from the moment the computer starts.",
+            "Do not run it without checking its source.",
+        ),
+        "pe.installs_itself": (
+            "Copies itself and installs as a service",
+            "Has the functions to stay in the computer and start with it.",
+            "Do not run it without checking its source.",
+        ),
+        "pe.avoids_analysis": (
+            "Looks for tools used to study malware",
+            "{names}. Malware behaves well when it finds them.",
+            "Do not run it without checking its source.",
+        ),
+        "pe.hidden_functions": (
+            "Hides what it uses from the system",
+            "Only declares {count} functions, enough to find the others while running. Typical of packed programs.",
+            "Do not run it without checking its source.",
+        ),
+        "pe.signed_by": ("Has a digital signature", "Name in it: {name}. It matches the program, but HexHound does not check who issued it.", ""),
+        "pe.self_signed": (
+            "Signed by its own author",
+            "{name}. Nobody confirmed who made it: anyone can create a signature like this, with any name.",
+            "Treat it as a program without a signature.",
+        ),
+        "pe.driver": (
+            "Windows driver",
+            "Drivers have full control of the computer, above any program or antivirus.",
+            "Only install drivers from Windows Update or from the maker of the device.",
+        ),
+        "pe.driver_self_signed": (
+            "Driver with a test signature",
+            "{name}. Made for programmers to test on their own computers. A normal Windows refuses it.",
+            "Do not install it, above all if someone asks you to turn on test mode or to turn off driver signatures.",
+        ),
+        "pe.driver_unsigned": (
+            "Driver without a signature of its own",
+            "Normal if it came with a .cat file, which holds the signature. HexHound does not check it.",
+            "Without that file, do not install it.",
+        ),
+        "zip.self_extracting": (
+            "Program that unpacks other files",
+            "HexHound reads the files inside without running it. Common in installers, and also used to hide malware.",
+            "",
+        ),
         "pe.signed": ("Has a digital signature", "HexHound does not check if the signature is genuine.", ""),
         "pe.unsigned": ("No digital signature", "", "Only download programs from the official site."),
         "apk.takeover": (
@@ -839,6 +904,67 @@ FINDINGS = {
                          "Não executes sem confirmar a origem."),
         "pe.keylogging": ("Funções para registar teclas", "{names}", "Não executes sem confirmar a origem."),
         "pe.downloads": ("Descarrega ficheiros da Internet", "URLDownloadToFile", ""),
+        "pe.false_signature": (
+            "A assinatura não é deste programa",
+            "Nome indicado: {name}. Foi copiada de outro programa, ou este foi alterado depois de assinado.",
+            "Não o executes. Volta a descarregá-lo do site oficial.",
+        ),
+        "pe.hidden_program": (
+            "Traz outro programa lá dentro",
+            "{names}. Também foi analisado. Alguns instaladores fazem isto, e também malware que se desempacota.",
+            "Não executes sem confirmar a origem.",
+        ),
+        "pe.remote_commands": (
+            "Usa a internet e a linha de comandos",
+            "{names}, cmd.exe. Juntas, permitem que alguém à distância dê ordens ao computador.",
+            "Normal em ferramentas de acesso remoto que tu instalaste. Se não for o caso, não o executes.",
+        ),
+        "pe.online_service": (
+            "Serviço do Windows que usa a internet",
+            "{names}. Os serviços correm em segundo plano, desde que o computador arranca.",
+            "Não executes sem confirmar a origem.",
+        ),
+        "pe.installs_itself": (
+            "Copia-se e instala-se como serviço",
+            "Tem as funções para ficar no computador e arrancar com ele.",
+            "Não executes sem confirmar a origem.",
+        ),
+        "pe.avoids_analysis": (
+            "Procura ferramentas de estudo de malware",
+            "{names}. O malware porta-se bem quando as encontra.",
+            "Não executes sem confirmar a origem.",
+        ),
+        "pe.hidden_functions": (
+            "Esconde o que usa do sistema",
+            "Só declara {count} funções, as suficientes para encontrar as outras ao correr. Típico de programas empacotados.",
+            "Não executes sem confirmar a origem.",
+        ),
+        "pe.signed_by": ("Tem assinatura digital", "Nome indicado: {name}. Corresponde ao programa, mas o HexHound não verifica quem a emitiu.", ""),
+        "pe.self_signed": (
+            "Assinado pelo próprio autor",
+            "{name}. Ninguém confirmou quem o fez: qualquer pessoa cria uma assinatura destas, com qualquer nome.",
+            "Trata-o como um programa sem assinatura.",
+        ),
+        "pe.driver": (
+            "Controlador (driver) do Windows",
+            "Os controladores têm controlo total do computador, acima de qualquer programa ou antivírus.",
+            "Instala controladores só pelo Windows Update ou do fabricante do equipamento.",
+        ),
+        "pe.driver_self_signed": (
+            "Controlador com assinatura de teste",
+            "{name}. Serve para os programadores testarem no próprio computador. Um Windows normal recusa-o.",
+            "Não o instales, sobretudo se te pedirem para ligar o modo de teste ou desligar as assinaturas.",
+        ),
+        "pe.driver_unsigned": (
+            "Controlador sem assinatura própria",
+            "Normal se veio com um ficheiro .cat, que guarda a assinatura. O HexHound não o verifica.",
+            "Sem esse ficheiro, não o instales.",
+        ),
+        "zip.self_extracting": (
+            "Programa que extrai outros ficheiros",
+            "O HexHound lê os ficheiros lá dentro sem o executar. Comum em instaladores e também usado para esconder malware.",
+            "",
+        ),
         "pe.signed": ("Tem assinatura digital", "O HexHound não valida se a assinatura é verdadeira.", ""),
         "pe.unsigned": ("Sem assinatura digital", "", "Descarrega programas só do site oficial."),
         "apk.takeover": (

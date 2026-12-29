@@ -25,7 +25,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from hexhound import archives, background, core, desktop, detectors, i18n, trust, ui, watch  # noqa: E402
+from hexhound import archives, background, core, desktop, detectors, i18n, programs, trust, ui, watch  # noqa: E402
 from hexhound.android import parse_manifest  # noqa: E402
 from hexhound.console import Console  # noqa: E402
 from hexhound.html_report import render  # noqa: E402
@@ -1281,3 +1281,192 @@ def test_command_line_help_and_errors(tmp_path):
     assert run("--lang", "xx").returncode == 2
     assert run("--watch", tmp_path, "file").returncode == 2 and run("--watch", tmp_path / "missing").returncode == 3
     assert run("x", "-m", "nope").returncode == 2
+
+
+# ----------------------------------------------- Windows programs and drivers
+def pe_file(library="kernel32.dll", function="ExitProcess", subsystem=2, signer=None, extra=b"", imports=None):
+    """A tiny Windows program that does nothing. imports is {library: [functions]}."""
+    imports = imports or {library: [function]}
+    unsigned = _build_pe(imports, subsystem, b"", extra)
+    if not signer:
+        return unsigned
+    if callable(signer):
+        header = 0x40 + 24
+        digest = sha256(unsigned[:header + 64] + unsigned[header + 68:header + 144] + unsigned[header + 152:]).digest()
+        signer = signer(digest)
+    return _build_pe(imports, subsystem, signer, extra)
+
+
+def _build_pe(imports, subsystem, signature, extra):
+    tables = bytearray(20 * (len(imports) + 1))
+    for number, (library, functions) in enumerate(imports.items()):
+        pointers = []
+        for function in functions:
+            pointers.append(0x1000 + len(tables))
+            tables += b"\0\0" + function.encode() + b"\0"
+        name = 0x1000 + len(tables)
+        tables += library.encode() + b"\0"
+        tables += b"\0" * (-len(tables) % 8)
+        table = 0x1000 + len(tables)
+        tables += struct.pack(f"<{len(pointers) + 1}Q", *pointers, 0)
+        struct.pack_into("<IIIII", tables, 20 * number, table, 0, 0, name, table)
+    section = bytes(tables) + b"\0" * (-len(tables) % 0x200)
+    directories = [(0, 0)] * 16
+    directories[1] = 0x1000, 20 * (len(imports) + 1)
+    end = 0x200 + len(section) + len(extra)
+    if signature:
+        directories[4] = end, len(signature) + 8
+        extra += struct.pack("<IHH", len(signature) + 8, 0x200, 2) + signature
+    optional = struct.pack("<HBBIIIII", 0x20B, 14, 0, 0, len(section), 0, 0, 0x1000)
+    optional += struct.pack("<QIIHHHHHHIIIIHHQQQQII", 0x140000000, 0x1000, 0x200, 6, 0, 0, 0, 6, 0, 0, 0x3000, 0x200, 0,
+                            subsystem, 0, 0x100000, 0x1000, 0x100000, 0x1000, 0, 16)
+    optional += b"".join(struct.pack("<II", *d) for d in directories)
+    headers = b"MZ".ljust(0x3C, b"\0") + struct.pack("<I", 0x40) + b"PE\0\0"
+    headers += struct.pack("<HHIIIHH", 0x8664, 1, 0, 0, 0, len(optional), 0x22) + optional
+    headers += b".rdata\0\0" + struct.pack("<IIIIIIHHI", len(section), 0x1000, len(section), 0x200, 0, 0, 0, 0, 0x40000040)
+    return headers.ljust(0x200, b"\0") + section + extra
+
+
+def signature(name, authority=None, program=b""):
+    """Signature with a throwaway key, by the author himself or by an authority made up for the test."""
+    from datetime import datetime, timedelta, timezone
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import Encoding, pkcs7
+
+    def certificate(subject, issuer, key, issuer_key):
+        now = datetime.now(timezone.utc)
+        subject, issuer = (x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, n)]) for n in (subject, issuer))
+        return (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer).public_key(key.public_key())
+                .serial_number(x509.random_serial_number()).not_valid_before(now)
+                .not_valid_after(now + timedelta(days=1))
+                .add_extension(x509.UnrecognizedExtension(x509.ObjectIdentifier("1.2.3.4"), program or b"-"), False).sign(issuer_key, hashes.SHA256()))
+
+    key, authority_key = ec.generate_private_key(ec.SECP256R1()), ec.generate_private_key(ec.SECP256R1())
+    if authority:
+        chain = [certificate(name, authority, key, authority_key),
+                 certificate(authority, authority, authority_key, authority_key)]
+    else:
+        chain = [certificate(name, name, key, key)]
+    return pkcs7.serialize_certificates(chain, Encoding.DER)
+
+
+@pytest.mark.parametrize("options,risk,key", [
+    ({}, "low", "pe.unsigned"),
+    ({"signer": ("Example Ltd", "Example Authority")}, "low", "pe.signed_by"),
+    ({"signer": ("Example",)}, "low", "pe.self_signed"),
+    ({"signer": signature("Example Ltd", "Example Authority")}, "medium", "pe.false_signature"),
+    ({"signer": b"damaged!"}, "medium", "pe.false_signature"),
+    ({"library": "ntoskrnl.exe", "subsystem": 1}, "low", "pe.driver_unsigned"),
+    ({"library": "ntoskrnl.exe", "subsystem": 1, "signer": ("Example Ltd", "Example Authority")}, "low", "pe.signed_by"),
+    ({"library": "ntoskrnl.exe", "subsystem": 1, "signer": ("TestCert someone",)}, "medium", "pe.driver_self_signed"),
+])
+@pytest.mark.filterwarnings("error")
+def test_drivers_and_signatures(tmp_path, options, risk, key):
+    if isinstance(options.get("signer"), tuple):
+        options = options | {"signer": lambda digest, names=options["signer"]: signature(*names, program=digest) + b"\0" * 5}
+    f = tmp_path / "a.sys"
+    f.write_bytes(pe_file(**options))
+    report = core.analyze(f)
+    keys = {x.key for x in report.findings}
+    assert report.risk == risk and key in keys and not report.incomplete
+    assert ("pe.driver" in keys) == ("library" in options)
+    assert not {"pe.signed", "pe.signed_by", "pe.self_signed", "pe.unsigned", "pe.false_signature"} - {key} & keys
+
+
+@pytest.mark.parametrize("signed", [False, True])
+@pytest.mark.parametrize("build", [pytest.param(rar, marks=needs_bsdtar), seven_zip, make_zip])
+def test_programs_that_extract_themselves(tmp_path, build, signed):
+    f = tmp_path / "setup.exe"
+    options = {"signer": lambda digest: signature("Example Ltd", "Example Authority", digest)} if signed else {}
+    settings = b";!@Install@!UTF-8!;!@InstallEnd@!" if build is seven_zip else b""
+    f.write_bytes(pe_file(extra=settings + build({"docs/a.txt": "fine", "bad.txt": EICAR}), **options))
+    report = core.analyze(f)
+    assert report.risk == "high" and report.inner_files == 2 and not report.incomplete
+    assert any(x.key == "EICAR_Test" and x.location == "bad.txt" for x in report.findings)
+
+    f.write_bytes(pe_file(extra=settings + build({"app.exe": pe_file(), "read.txt": "fine"}), **options))
+    report = core.analyze(f)
+    assert report.risk == "low" and "zip.self_extracting" in {x.key for x in report.findings}
+
+
+def test_git_files_are_left_out_except_hooks_in_use(tmp_path):
+    for name in ("a.txt", ".git/config", ".git/hooks/pre-commit", ".git/hooks/update.sample", "sub/.git/HEAD", ".gitignore"):
+        f = tmp_path / "repo" / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("fine")
+    ignored = []
+    files = core.list_files(tmp_path / "repo", True, ignored)
+    assert {f.name for f in files} == {"a.txt", "pre-commit", ".gitignore"} and len(ignored) == 3
+    result = run(tmp_path / "repo", "-r", "--no-banner")
+    assert "3 internal Git file(s)" in result.stdout and str(tmp_path) not in result.stdout
+    # Asked for directly, they are analyzed.
+    assert len(core.list_files(tmp_path / "repo" / ".git", True)) == 3
+
+
+KERNEL, SERVICES = "KERNEL32.dll", "ADVAPI32.dll"
+
+
+@pytest.mark.parametrize("imports,text,key", [
+    ({KERNEL: ["CreateProcessA"], "WS2_32.dll": ["socket"]}, b"cmd.exe", "pe.remote_commands"),
+    ({KERNEL: ["CreateProcessW"], "WININET.dll": ["InternetOpenW"]}, "cmd.exe".encode("utf-16-le"), "pe.remote_commands"),
+    ({KERNEL: ["Sleep"], SERVICES: ["CreateServiceA"], "WININET.dll": ["InternetOpenA"]}, b"", "pe.online_service"),
+    ({KERNEL: ["CopyFileA", "GetModuleFileNameA"], SERVICES: ["CreateServiceA"]}, b"", "pe.installs_itself"),
+    ({KERNEL: ["Sleep"]}, b"VBoxService.exe vmtoolsd.exe", "pe.avoids_analysis"),
+    ({KERNEL: ["LoadLibraryA", "GetProcAddress"]}, b"", "pe.hidden_functions"),
+    ({KERNEL: ["CreateProcessA"], "WS2_32.dll": ["socket"]}, b"", None),
+    ({KERNEL: ["CreateProcessA"]}, b"cmd.exe", None),
+    ({SERVICES: ["CreateServiceA"]}, b"", None),
+    ({KERNEL: ["Sleep"]}, b"vmtoolsd.exe", None),
+])
+def test_what_programs_can_do(tmp_path, imports, text, key):
+    names = {"pe.remote_commands", "pe.online_service", "pe.installs_itself", "pe.avoids_analysis", "pe.hidden_functions"}
+    f = tmp_path / "a.exe"
+    f.write_bytes(pe_file(imports=imports, extra=text))
+    report = core.analyze(f)
+    assert {x.key for x in report.findings} & names == ({key} if key else set())
+    assert report.risk == ("medium" if key else "low") and not report.incomplete
+    # The same program with a signature that is its own: still told, with less weight.
+    f.write_bytes(pe_file(imports=imports, extra=text, signer=lambda d: signature("Example Ltd", "Example Authority", d)))
+    assert core.analyze(f).risk == "low"
+
+
+def test_program_hidden_in_resources(tmp_path, monkeypatch):
+    class Entry:
+        def __init__(self, **values):
+            self.name, self.id = None, 101
+            self.__dict__.update(values)
+
+    inner = pe_file(imports={KERNEL: ["CreateProcessA"], "WS2_32.dll": ["socket"]}, extra=b"cmd.exe")
+    data = b"-" * 100 + inner
+
+    class Program:
+        class DIRECTORY_ENTRY_RESOURCE:
+            entries = [Entry(directory=type("D", (), {"entries": [Entry(data=type("L", (), {
+                "struct": type("S", (), {"OffsetToData": 100, "Size": len(inner)})}))]}))]
+
+        def get_offset_from_rva(self, value):
+            return value
+
+    assert programs.hidden_programs(Program(), data) == [("resource 101/101", inner)]
+    outer = pe_file()
+    monkeypatch.setattr(programs, "hidden_programs", lambda pe, d: [("resource 101", inner)] if d == outer else [])
+    f = tmp_path / "a.exe"
+    f.write_bytes(outer)
+    report = core.analyze(f)
+    found = {(x.key, x.location) for x in report.findings}
+    assert {("pe.hidden_program", ""), ("pe.remote_commands", "resource 101")} <= found and report.risk == "medium"
+
+
+def test_table_of_risks_inside(tmp_path, capsys):
+    f = tmp_path / "a.zip"
+    f.write_bytes(make_zip({"set/x/bad.txt": EICAR, "set/x/ok.txt": "fine", "set/y/invoice.pdf.exe": "x"}))
+    report = core.analyze(f)
+    ui.show_report(report)
+    page = render([report])
+    for text in (capsys.readouterr().out, page):
+        assert "Risk of the 3 files inside. High: 1, medium: 1, low: 1" in text
+        assert "x/bad.txt" in text and "set/x/bad.txt" not in text
+    assert report.to_dict()["inner_risks"][0] == {"inside": "set/x/bad.txt", "risk": "high", "score": 10}

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hexhound"
-version = "0.9.1"
+version = "0.9.3"
 description = "Static analyzer for suspicious files, for the command line"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -18,7 +18,7 @@ classifiers = [
     "Topic :: Security",
 ]
 dependencies = ["rich>=13", "yara-x>=1.0", "pefile>=2023.2.7", "oletools>=0.60.2",
-                "olefile>=0.46", "py7zr>=1.1", "rarfile>=4.2",
+                "olefile>=0.46", "py7zr>=1.1", "rarfile>=4.2", "cryptography>=42",
                 "backports.zstd>=1.0; python_version < '3.14'"]
 
 [project.urls]

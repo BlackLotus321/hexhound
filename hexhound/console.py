@@ -81,13 +81,15 @@ class Console(cmd.Cmd):
         targets = [target for target in targets if target != "-r"]
         if not targets:
             return self._usage("analyze")
-        files = []
+        files, ignored = [], []
         for target in targets:
             try:
-                files += core.list_files(Path(target).expanduser(), recursive)
+                files += core.list_files(Path(target).expanduser(), recursive, ignored)
             except (OSError, HexHoundError) as e:
                 ui.error(e)
         files = list(dict.fromkeys(files))
+        if ignored:
+            ui.info(t("report.git_ignored", count=len(ignored)))
         first, skipped = len(self.reports), []
         if len(files) == 1:
             ui.info(t("console.sniffing", path=files[0]))

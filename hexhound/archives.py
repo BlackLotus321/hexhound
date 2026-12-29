@@ -57,6 +57,18 @@ def list_entries(data, kind):
         return [Entry("", encrypted=True)]
 
 
+def find_embedded(data, start, end):
+    """(kind, archive) at the end of a program that extracts itself, or None.
+
+    Only near the start: a signature found much later is more likely to be a coincidence."""
+    best = None
+    for kind, magic in (("rar", b"Rar!\x1a\x07"), ("7z", b"7z\xbc\xaf\x27\x1c"), ("zip", b"PK\x03\x04")):
+        found = data.find(magic, start, min(end, start + 65536))
+        if found >= 0 and (best is None or found < best[0]):
+            best = found, kind
+    return (best[1], data[best[0]:end]) if best else None
+
+
 def read_files(data, kind, entries, max_files, max_size):
     """Reads a RAR or 7z archive. Returns ([(name, content)], whether it is everything, what went wrong)."""
     readers = [_read_7z] if kind == "7z" else [_read_with_bsdtar_pipe]

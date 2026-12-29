@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 import time
 import zipfile
 from dataclasses import dataclass, field
@@ -68,6 +69,7 @@ class Report:
     score: int = 0
     seconds: float = 0.0
     inner_files: int = 0
+    inner_risks: list = field(default_factory=list)  # (path inside, risk, score) of each file inside
     partial: bool = False  # something inside could not be read
     trusted: bool = False  # chosen by the user
 
@@ -88,6 +90,19 @@ class Report:
     def incomplete(self):
         return self.partial or any(run.state == "error" for run in self.runs.values())
 
+    def riskiest_inside(self):
+        """[(path inside, risk, score)] of the files inside with medium or high risk, riskiest first."""
+        return sorted((r for r in self.inner_risks if r[1] != "low"), key=lambda r: (-r[2], r[0]))
+
+    def count_inside(self):
+        return {risk: sum(r[1] == risk for r in self.inner_risks) for risk in RISKS}
+
+    def shared_folder(self):
+        """Folder shared by every file inside, left out of the texts to make them shorter."""
+        names = [name for name, _, _ in self.inner_risks]
+        shared = os.path.commonprefix(names) if len(names) > 1 else ""
+        return shared[:shared.rfind("/") + 1]
+
     @property
     def lookup_url(self):
         """Page of this exact file on VirusTotal. Only the hash is in the address, and only a click opens it.
@@ -106,19 +121,44 @@ class Report:
             "hexhound": VERSION, "language": i18n.get_language(), "path": self.path, "size": self.size,
             "type": self.file_type, "md5": self.md5, "sha256": self.sha256, "date": self.date,
             "risk": self.risk, "trusted": self.trusted, "exposed": self.exposed, "score": self.score, "incomplete": self.incomplete,
-            "seconds": round(self.seconds, 3), "inner_files": self.inner_files, "findings": findings,
+            "seconds": round(self.seconds, 3), "inner_files": self.inner_files,
+            "inner_risks": [{"inside": name, "risk": risk, "score": score} for name, risk, score in self.riskiest_inside()],
+            "findings": findings,
             "modules": [{"module": r.module, "state": r.state, "findings": r.findings,
                          "seconds": round(r.seconds, 3), "note": r.note} for r in self.runs.values()],
         }
 
 
-def list_files(target, recursive=False):
+def short_names(reports):
+    """Names without the folders they share, easier to read and without revealing the user's folders."""
+    paths = [os.path.abspath(r.path) for r in reports]
+    try:
+        base = os.path.commonpath([os.path.dirname(p) for p in paths]) if paths else ""
+    except ValueError:  # different drives on Windows
+        return [os.path.basename(p) for p in paths]
+    return [os.path.relpath(p, base) for p in paths]
+
+
+def _is_git_internal(path):
+    """Git's own files. Hooks in use still count: Git runs them, so they are a place to hide malware."""
+    if ".git" not in path.parts[:-1]:
+        return False
+    inside = path.parts[path.parts.index(".git") + 1:]
+    return not (inside[0] == "hooks" and path.suffix != ".sample")
+
+
+def list_files(target, recursive=False, ignored=None):
+    """The files of a folder. Those left out for being internal to Git are added to 'ignored'."""
     if target.is_file():
         return [target]
     if target.is_dir():
         candidates = target.rglob("*") if recursive else target.glob("*")
         # Symbolic links are skipped: they may point outside the folder.
-        return sorted(f for f in candidates if f.is_file() and not f.is_symlink())
+        files = sorted(f for f in candidates if f.is_file() and not f.is_symlink())
+        internal = {f for f in files if _is_git_internal(f.relative_to(target))}
+        if ignored is not None:
+            ignored += internal
+        return [f for f in files if f not in internal]
     raise HexHoundError("error.not_found", path=target)
 
 
@@ -275,8 +315,20 @@ def _inner_files(data, kind, budget, report):
 def _inspect(sample, report, selected, online, budget, location="", depth=0):
     """Analyzes a file and, if it is an archive, what is inside it."""
     found = _run_modules(sample, report, selected, online, location)
-    kind, _ = detectors.identify(sample.data)
+    kind, data = detectors.identify(sample.data)[0], sample.data
+    if kind == "pe":
+        kind, data = detectors.self_extracting(data) or (kind, data)
     is_document = kind in ("ooxml", "odf")
+    if sample.data[:2] == b"MZ" and (selected is None or "pe" in selected):
+        for name, content in detectors.hidden_programs(sample.data):
+            if depth >= MAX_DEPTH or budget.files <= 0 or len(content) > budget.size:
+                report.partial = True
+                break
+            budget.files -= 1
+            budget.size -= len(content)
+            report.inner_files += 1
+            inner_location = f"{location} > {name}" if location else name
+            _inspect(detectors.Sample(name, content, ""), report, selected, online, budget, inner_location, depth + 1)
     if kind in CONTAINERS and (selected is None or CONTAINERS[kind] in selected):
         # Apps are full of names such as index.html.js and of public keys, which are normal there.
         inner_selected = set(MODULES if selected is None else selected) - {"type", "secrets"} if (
@@ -287,11 +339,11 @@ def _inspect(sample, report, selected, online, budget, location="", depth=0):
             if kind in ("email", "msg"):
                 inner_files = _attachments(sample.data, budget, report)
             elif kind in ("rar", "7z"):
-                inner_files = _packed_files(sample.data, kind, budget, report, found, location)
+                inner_files = _packed_files(data, kind, budget, report, found, location)
             elif kind in packages.KINDS:
                 inner_files = _streamed_files(sample, kind, budget, report)
             else:
-                inner_files = _inner_files(sample.data, kind, budget, report)
+                inner_files = _inner_files(data, kind, budget, report)
             for name, content in inner_files:
                 inner_location = f"{location} > {name}" if location else name
                 inner_kind, _ = detectors.identify(content)
@@ -311,6 +363,8 @@ def _inspect(sample, report, selected, online, budget, location="", depth=0):
     report.findings += found
     # The riskiest file decides: many harmless files must not add up to a high risk.
     score, risk = rate(found)
+    if location:
+        report.inner_risks.append((location, risk, score))
     if score > report.score:
         report.score, report.risk = score, risk
 
@@ -371,14 +425,15 @@ def main_reason(report):
     return i18n.t("report.incomplete_short") if report.incomplete else ""
 
 
-def group_findings(findings, verbose=True):
+def group_findings(findings, verbose=True, shared=""):
     """The same finding in several files of an archive counts once: {(severity, mitre, texts): [places]}."""
     groups = {}
     for finding in findings:
         if verbose or finding.severity != "info":
             places = groups.setdefault((finding.severity, finding.mitre, finding.texts()), [])
-            if finding.location and finding.location not in places:
-                places.append(finding.location)
+            place = finding.location.removeprefix(shared)
+            if place and place not in places:
+                places.append(place)
     return groups
 
 

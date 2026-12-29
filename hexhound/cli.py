@@ -182,14 +182,16 @@ def main():
             ui.error(e)
             return 3
 
-    reports, files, skipped, errors = [], [], [], 0
+    reports, files, skipped, ignored, errors = [], [], [], [], 0
     for target in args.targets:
         try:
-            files += core.list_files(Path(target), args.recursive)
+            files += core.list_files(Path(target), args.recursive, ignored)
         except (OSError, HexHoundError) as e:
             ui.error(e)
             errors += 1
     files = list(dict.fromkeys(files))
+    if ignored and not json_only:
+        ui.info(t("report.git_ignored", count=len(ignored)))
     with ui.progress(0 if json_only else len(files)) as advance:
         for f in files:
             advance(f)

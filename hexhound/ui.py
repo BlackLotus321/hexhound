@@ -11,7 +11,7 @@ from rich.table import Table
 from rich.text import Text
 
 from . import VERSION, i18n
-from .core import by_risk, group_findings, main_reason
+from .core import by_risk, group_findings, main_reason, short_names
 from .i18n import t
 
 out = Console(highlight=False)
@@ -93,7 +93,7 @@ def show_report(report, verbose=False):
             out.print(Text.assemble(("[!] ", "bold red"), f"{i18n.module_name(run.module)}: {clean(run.note)}"))
     out.print()
 
-    visible = group_findings(report.findings, verbose)
+    visible = group_findings(report.findings, verbose, report.shared_folder())
     for (severity, mitre, (title, detail, advice)), places in visible.items():
         line = Text.assemble((f" {t(f'severity.{severity}')} ", SEVERITY_STYLE[severity]),
                              " ", (clean(title), "bold"))
@@ -107,6 +107,17 @@ def show_report(report, verbose=False):
             prefix = "|_ " if i == len(notes) - 1 else "|  "
             out.print(Text.assemble((prefix, "bright_black"), (clean(text), style)))
     if visible:
+        out.print()
+
+    inside = report.riskiest_inside()
+    if inside and report.inner_files > 1:
+        shared = report.shared_folder()
+        out.print(Text(t("report.inside_risks", count=report.inner_files, **report.count_inside()), style="bold"))
+        table((t("col.risk"), t("col.score"), t("col.file")), [
+            (Text(t(f"risk.{risk}"), style=RISK_STYLE[risk]), score, name.removeprefix(shared))
+            for name, risk, score in inside[:RANKING_ROWS]])
+        if len(inside) > RANKING_ROWS:
+            out.print(Text(t("report.more", count=len(inside) - RANKING_ROWS), style="bright_black"))
         out.print()
 
     out.print(Text.assemble(t("report.risk"), (t(f"risk.{report.level}"), RISK_STYLE[report.level]),
@@ -141,9 +152,10 @@ def summary(numbered, limit=None):
     """Table of (number, report) pairs. The numbers are the ones that 'show' accepts."""
     numbered = list(numbered)
     shown = numbered[:limit]
+    names = short_names([r for _, r in numbered])
     table(("#", t("col.risk"), t("col.score"), t("col.file"), t("col.reason")), [
-        (i, Text(t(f"risk.{r.level}"), style=RISK_STYLE[r.level]), r.score, r.path, main_reason(r))
-        for i, r in shown])
+        (i, Text(t(f"risk.{r.level}"), style=RISK_STYLE[r.level]), r.score, name, main_reason(r))
+        for (i, r), name in zip(shown, names)])
     if len(numbered) > len(shown):
         out.print(Text(t("report.more", count=len(numbered) - len(shown)), style="bright_black"))
 

@@ -12,6 +12,7 @@ from .i18n import t
 
 # With many files, low risk ones are only listed in the table.
 MAX_LOW_DETAILS = 20
+MAX_INSIDE = 200
 
 STYLE = """
 :root { --ink: #17252a; --soft: #5a6b70; --line: #d7dfe1; --paper: #fff; --back: #f3f6f6; --accent: #0b6e69;
@@ -54,23 +55,13 @@ def text(value):
     return html.escape(ui.clean(value))
 
 
-def _short_names(reports):
-    """Names without the folders they share, so that the report does not reveal the user's folders."""
-    paths = [os.path.abspath(r.path) for r in reports]
-    try:
-        base = os.path.commonpath([os.path.dirname(p) for p in paths]) if paths else ""
-    except ValueError:  # different drives on Windows
-        return [os.path.basename(p) for p in paths]
-    return [os.path.relpath(p, base) for p in paths]
-
-
 def _tag(level, label):
     return f'<span class="tag {level}">{text(label)}</span>'
 
 
 def _findings(report):
     parts = []
-    for (severity, mitre, (title, detail, advice)), places in core.group_findings(report.findings).items():
+    for (severity, mitre, (title, detail, advice)), places in core.group_findings(report.findings, shared=report.shared_folder()).items():
         lines = [f"<h3>{_tag(severity, t(f'severity.{severity}'))} {text(title)}</h3>"]
         if places:
             shown = ", ".join(places[:10]) + (f" (+{len(places) - 10})" if len(places) > 10 else "")
@@ -83,6 +74,19 @@ def _findings(report):
             lines.append(f'<p class="soft">MITRE ATT&amp;CK {text(mitre)}</p>')
         parts.append(f'<div class="finding">{"".join(lines)}</div>')
     return "".join(parts)
+
+
+def _inside_table(report):
+    inside = report.riskiest_inside()
+    if not inside or report.inner_files < 2:
+        return ""
+    shared = report.shared_folder()
+    rows = "".join(f"<tr><td>{_tag(risk, t(f'risk.{risk}'))}</td><td>{score}</td>"
+                   f'<td class="name">{text(name.removeprefix(shared))}</td></tr>'
+                   for name, risk, score in inside[:MAX_INSIDE])
+    more = f'<p class="soft">{text(t("report.more", count=len(inside) - MAX_INSIDE))}</p>' if len(inside) > MAX_INSIDE else ""
+    title = t("report.inside_risks", count=report.inner_files, **report.count_inside())
+    return (f'<div class="finding"><h3>{text(title)}</h3><div class="scroll"><table>{rows}</table></div>{more}</div>')
 
 
 def _file_section(report, name, anchor):
@@ -110,7 +114,7 @@ def _file_section(report, name, anchor):
         f'<section id="{anchor}"><h2 class="name">{text(name)}</h2>'
         f'<p class="verdict {report.level}">{text(t("report.risk") + t(f"risk.{report.level}"))}'
         f'<span class="soft">{text(t("report.score", score=report.score))}</span></p>{messages}'
-        f"<dl>{details}</dl>{_findings(report)}"
+        f"<dl>{details}</dl>{_inside_table(report)}{_findings(report)}"
         f"<details><summary>{text(t('html.modules'))}</summary><div class=\"scroll\"><table>"
         f"<tr><th>{text(t('col.module'))}</th><th>{text(t('col.state'))}</th><th>{text(t('col.findings'))}</th>"
         f"<th></th></tr>{modules}</table></div></details></section>")
@@ -118,7 +122,7 @@ def _file_section(report, name, anchor):
 
 def render(reports, skipped=()):
     """The whole page, in the current language, riskiest files first."""
-    items = sorted(zip(reports, _short_names(reports)), key=lambda item: core.by_risk(item[0]))
+    items = sorted(zip(reports, core.short_names(reports)), key=lambda item: core.by_risk(item[0]))
     count = {level: sum(r.level == level for r in reports) for level in [*core.RISKS, "trusted"]}
     low_details = count["low"] + count["trusted"] <= MAX_LOW_DETAILS
     sections, rows = "", ""

@@ -77,12 +77,12 @@ Todos os textos estão em `hexhound/i18n.py`. As chaves e os ids do JSON não mu
 | yara | Regras da pasta `hexhound/rules/` |
 | office | Macros, conteúdo remoto, DDE e programas escondidos, em Office e LibreOffice (`.ods`, `.odt`, `.odp`) |
 | pdf | JavaScript, ações automáticas, `/Launch`, anexos |
-| pe | Programas Windows: empacotamento, injeção de código, registo de teclas, carregadores .NET escondidos |
+| pe | Programas Windows: empacotamento, injeção de código, registo de teclas, carregadores .NET escondidos, controladores (drivers), assinaturas de teste e copiadas, programas escondidos lá dentro, comandos à distância, serviços, fugir à análise |
 | lnk | O comando que um atalho Windows executa mesmo |
 | apk | Apps Android: combinações suspeitas de permissões, código escondido, assinatura |
 | jar | Programas Java: executar comandos, código cifrado, controlo remoto |
 | email | Emails guardados (`.eml`, e `.msg` do Outlook): remetente falso, resultados de SPF/DKIM/DMARC, links enganadores e cada anexo |
-| zip | ZIP, RAR e 7z: programas, extensões duplas, palavra-passe, bombas e cada ficheiro lá dentro |
+| zip | ZIP, RAR e 7z, também dentro de programas Windows que se extraem sozinhos: programas, extensões duplas, palavra-passe, bombas e cada ficheiro lá dentro |
 | pacote | Pacotes Linux (`.deb`, Arch), `.tar`, `.gz`, `.bz2`, `.xz` e `.zst`: scripts de instalação perigosos, nomes que fogem da pasta e cada ficheiro lá dentro |
 | segredos | Palavras-passe, chaves privadas, chaves de acesso e códigos de recuperação à vista |
 | reputacao | Hash no MalwareBazaar, só com `--online` |
@@ -129,7 +129,7 @@ python -m pytest
 ## Limites
 
 - Um risco baixo **não garante** que o ficheiro seja seguro. Não substitui um antivírus.
-- Não vê o que está dentro de ficheiros com palavra-passe, nem valida assinaturas digitais.
+- Não vê o que está dentro de ficheiros com palavra-passe, nem verifica quem emitiu uma assinatura digital, só se ela pertence ao programa.
 - Nos `.apk` e `.jar` lê permissões, nomes e chamadas, mas não segue a lógica do código. Malware ofuscado pode passar.
 - Usa amostras reais só numa máquina virtual isolada. Para experimentar, usa o ficheiro EICAR, que é inofensivo.
 - O antivírus pode reagir às regras YARA ou ao EICAR. É esperado.

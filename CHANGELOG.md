@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.3
+
+- Windows programs: combinations that are rare in honest ones, such as the Internet with the command line, services that use the Internet or copy themselves, looking for analysis tools, and hiding the functions they use.
+- Programs hidden in the resources of another one are analyzed too.
+- Warns when a signature was copied from another program, or the program was changed after being signed.
+- Archives: a table with the riskiest files inside, and shorter names.
+
+## 0.9.2
+
+- Windows programs that extract themselves (RAR, 7z and ZIP): every file inside is analyzed, without running anything.
+- Recognizes Windows drivers, and warns about the ones with a test signature.
+- Shows the name in the digital signature, and says when a program was signed by its own author.
+- Folders: internal Git files are left out, except hooks in use, and the summary shows short names.
+
 ## 0.9.1
 
 - The HTML report links to the VirusTotal page of each file, without an account or key. The terminal shows the link for medium and high risk. Only the hash is sent, and only when you open it. Files with passwords or keys have no link.
