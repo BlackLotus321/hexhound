@@ -53,7 +53,7 @@ Não precisa de root.
 
 ## Ficheiros grandes
 
-Os ficheiros com mais de 100 MB não são analisados, mas o resumo dá o SHA-256. Para comparar uma transferência de qualquer tamanho com o valor do site oficial:
+Os ficheiros com mais de 300 MB, e os emails com mais de 100 MB, não são analisados, mas o resumo dá o SHA-256. Para comparar uma transferência de qualquer tamanho com o valor do site oficial:
 
 ```bash
 hexhound linux.iso --sha256 519c8483...

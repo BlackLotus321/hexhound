@@ -13,7 +13,8 @@ from pathlib import Path
 from . import VERSION, android, archives, detectors, exposed, i18n, java, mail, packages, shortcut, trust
 from .i18n import HexHoundError
 
-MAX_SIZE = 100 * 1024 * 1024
+MAX_SIZE = 300 * 1024 * 1024
+MAX_EMAIL_SIZE = 100 * 1024 * 1024  # reading a message takes about nine times its size in memory
 MAX_INNER_SIZE = 1024 * 1024 * 1024  # all together, read one at a time
 MAX_INNER_FILE = 200 * 1024 * 1024  # kept in memory at once
 MAX_INNER_FILES = 10_000
@@ -391,6 +392,8 @@ def analyze(path, selected=None, online=False):
 
     start = time.perf_counter()
     data = path.read_bytes()
+    if len(data) > MAX_EMAIL_SIZE and detectors.identify(data)[0] == "email":
+        raise HexHoundError("error.too_big", limit=MAX_EMAIL_SIZE // 1024 // 1024, sha256=file_hash(path))
     report = Report(
         path=str(path),
         size=len(data),

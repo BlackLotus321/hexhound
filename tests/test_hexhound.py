@@ -1358,7 +1358,7 @@ def signature(name, authority=None, program=b""):
     ({"signer": ("Example Ltd", "Example Authority")}, "low", "pe.signed_by"),
     ({"signer": ("Example",)}, "low", "pe.self_signed"),
     ({"signer": signature("Example Ltd", "Example Authority")}, "medium", "pe.false_signature"),
-    ({"signer": b"damaged!"}, "medium", "pe.false_signature"),
+    ({"signer": b"damaged!"}, "medium", "pe.broken_signature"),
     ({"library": "ntoskrnl.exe", "subsystem": 1}, "low", "pe.driver_unsigned"),
     ({"library": "ntoskrnl.exe", "subsystem": 1, "signer": ("Example Ltd", "Example Authority")}, "low", "pe.signed_by"),
     ({"library": "ntoskrnl.exe", "subsystem": 1, "signer": ("TestCert someone",)}, "medium", "pe.driver_self_signed"),
@@ -1373,7 +1373,7 @@ def test_drivers_and_signatures(tmp_path, options, risk, key):
     keys = {x.key for x in report.findings}
     assert report.risk == risk and key in keys and not report.incomplete
     assert ("pe.driver" in keys) == ("library" in options)
-    assert not {"pe.signed", "pe.signed_by", "pe.self_signed", "pe.unsigned", "pe.false_signature"} - {key} & keys
+    assert not {"pe.signed", "pe.signed_by", "pe.self_signed", "pe.unsigned", "pe.false_signature", "pe.broken_signature"} - {key} & keys
 
 
 @pytest.mark.parametrize("signed", [False, True])
@@ -1470,3 +1470,13 @@ def test_table_of_risks_inside(tmp_path, capsys):
         assert "Risk of the 3 files inside. High: 1, medium: 1, low: 1" in text
         assert "x/bad.txt" in text and "set/x/bad.txt" not in text
     assert report.to_dict()["inner_risks"][0] == {"inside": "set/x/bad.txt", "risk": "high", "score": 10}
+
+
+def test_emails_have_a_smaller_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(core, "MAX_EMAIL_SIZE", 1000)
+    f = tmp_path / "a.eml"
+    f.write_text("From: a@example.com\nTo: b@example.com\nSubject: hi\nDate: x\n\n" + "x" * 2000)
+    with pytest.raises(i18n.HexHoundError, match=sha256(f.read_bytes()).hexdigest()):
+        core.analyze(f)
+    f.write_text("fine " * 1000)
+    assert core.analyze(f).risk == "low"

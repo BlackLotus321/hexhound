@@ -53,7 +53,7 @@ It does not need root.
 
 ## Large files
 
-Files over 100 MB are not analyzed, but the summary gives their SHA-256. To check a download of any size against the value on its official site:
+Files over 300 MB, and emails over 100 MB, are not analyzed, but the summary gives their SHA-256. To check a download of any size against the value on its official site:
 
 ```bash
 hexhound linux.iso --sha256 519c8483...

@@ -519,7 +519,10 @@ def check_pe(sample):
             start = directories[4].VirtualAddress
             who = signer(sample.data[start + 8:start + directories[4].Size])
             if not programs.signature_matches(pe, sample.data):
-                findings.append(Finding("high", "pe", "pe.false_signature", {"name": who[0] if who else "?"}, "T1036.001"))
+                if who:
+                    findings.append(Finding("high", "pe", "pe.false_signature", {"name": who[0]}, "T1036.001"))
+                else:
+                    findings.append(Finding("medium", "pe", "pe.broken_signature", mitre="T1036.001"))
             elif who is None:
                 findings.append(Finding("info", "pe", "pe.signed"))
             elif not who[1]:

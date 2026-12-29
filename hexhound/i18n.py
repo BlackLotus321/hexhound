@@ -453,6 +453,11 @@ FINDINGS = {
         "pe.keylogging": ("Functions to record keystrokes", "{names}",
                           "Do not run it without checking its source."),
         "pe.downloads": ("Downloads files from the Internet", "URLDownloadToFile", ""),
+        "pe.broken_signature": (
+            "Damaged digital signature",
+            "The program says that it is signed, but the signature cannot be read. Common in programs packed to hide what they do.",
+            "Treat it as a program without a signature, and be suspicious.",
+        ),
         "pe.false_signature": (
             "The signature does not belong to this program",
             "Name in it: {name}. It was copied from another program, or this one was changed after being signed.",
@@ -904,6 +909,11 @@ FINDINGS = {
                          "Não executes sem confirmar a origem."),
         "pe.keylogging": ("Funções para registar teclas", "{names}", "Não executes sem confirmar a origem."),
         "pe.downloads": ("Descarrega ficheiros da Internet", "URLDownloadToFile", ""),
+        "pe.broken_signature": (
+            "Assinatura digital danificada",
+            "O programa diz que está assinado, mas a assinatura não se consegue ler. Comum em programas empacotados para esconder o que fazem.",
+            "Trata-o como um programa sem assinatura, e desconfia.",
+        ),
         "pe.false_signature": (
             "A assinatura não é deste programa",
             "Nome indicado: {name}. Foi copiada de outro programa, ou este foi alterado depois de assinado.",

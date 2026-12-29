@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.4
+
+- Files up to 300 MB are analyzed (emails up to 100 MB).
+- A signature that cannot be read is now reported as damaged, not as copied from another program.
+
 ## 0.9.3
 
 - Windows programs: combinations that are rare in honest ones, such as the Internet with the command line, services that use the Internet or copy themselves, looking for analysis tools, and hiding the functions they use.
