@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """HexHound: static analyzer for suspicious files. It never runs the samples."""
 import argparse
+import re
+import subprocess
 import sys
 from pathlib import Path
 
-from . import VERSION, core, desktop, i18n, trust, ui, watch
+from . import VERSION, background, core, desktop, i18n, trust, ui, watch
 from .html_report import render
 from .i18n import HexHoundError, t
 
@@ -29,6 +31,8 @@ def build_parser():
     options.add_argument("--html", metavar="FILE", help=t("cli.html"))
     options.add_argument("--open", action="store_true", help=t("cli.open"))
     options.add_argument("--watch", metavar="FOLDER", help=t("cli.watch"))
+    options.add_argument("--background", choices=("on", "off"), help=t("cli.background"))
+    options.add_argument("--sha256", metavar="HASH", help=t("cli.sha256"))
     options.add_argument("--dolphin", choices=("on", "off"), help=t("cli.dolphin"))
     options.add_argument("--trust", action="store_true", help=t("cli.trust"))
     options.add_argument("--lang", choices=list(i18n.LANGUAGES), help=t("cli.lang"))
@@ -87,6 +91,35 @@ def watch_folder(folder, recursive, selected=None, online=False):
         return 0
 
 
+def watch_in_background(state, folder, recursive):
+    try:
+        if state == "on":
+            ui.success(t("background.on", path=background.turn_on(folder, recursive)))
+            ui.info(t("background.log"))
+        else:
+            background.turn_off()
+            ui.success(t("background.off"))
+        return 0
+    except (OSError, subprocess.SubprocessError, HexHoundError) as e:
+        ui.error(e)
+        return 3
+
+
+def compare_hash(path, expected):
+    """Compares a file with the SHA-256 published by whoever made it."""
+    try:
+        found = core.file_hash(path)
+    except OSError as e:
+        ui.error(e)
+        return 3
+    ui.out.print(f"SHA-256: {found}", soft_wrap=True)
+    if found == expected:
+        ui.success(t("hash.same"))
+        return 0
+    ui.error(t("hash.different"))
+    return 2
+
+
 def dolphin_menu(state):
     try:
         if state == "on":
@@ -112,6 +145,14 @@ def main():
 
     if args.dolphin:
         return dolphin_menu(args.dolphin)
+    if args.background:
+        if args.background == "on" and not args.watch:
+            parser.error(t("error.background_folder"))
+        return watch_in_background(args.background, args.watch, args.recursive)
+    if args.sha256:
+        if len(args.targets) != 1 or not re.fullmatch(r"[0-9a-fA-F]{64}", args.sha256.strip()):
+            parser.error(t("error.sha256"))
+        return compare_hash(args.targets[0], args.sha256.strip().lower())
     if args.watch and (args.targets or args.html or args.json or args.trust or args.open):
         parser.error(t("error.watch_alone"))
     # Without this, a forgotten name would overwrite the file to analyze.

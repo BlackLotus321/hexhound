@@ -22,7 +22,7 @@ def _quote(text):
     return '"' + text.replace("\\", "\\\\").replace("%", "%%") + '"'
 
 
-def _command():
+def command():
     """How to start this same HexHound from outside a terminal."""
     program = shutil.which(sys.argv[0])
     if program and Path(program).stem == "hexhound":
@@ -37,7 +37,7 @@ def menu_text():
         "Actions=hexhound;", "X-KDE-Priority=TopLevel", "",
         "[Desktop Action hexhound]", f"Name={names['en']}",
         *(f"Name[{code}]={name}" for code, name in names.items() if code != "en"),
-        "Icon=edit-find", f"Exec={' '.join(map(_quote, _command()))} --no-banner --open -- %F", "",
+        "Icon=edit-find", f"Exec={' '.join(map(_quote, command()))} --no-banner --open -- %F", "",
     ]
     return "\n".join(lines)
 

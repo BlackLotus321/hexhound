@@ -36,7 +36,7 @@ CODES_NAME = re.compile(r"(?:backup|recovery|recupera\w*|reserva)\W*_*(?:de\W*)?
 CODE = re.compile(r"(?<![\w-])(?=[a-z-]*\d)[a-z0-9]{4,10}(?:[- ][a-z0-9]{4,10})?(?![\w-])", re.I)
 ENV_NAME = re.compile(r"(?:.*\.)?env(?:\.(?!example|sample|template|dist)\w+)*", re.I)
 ENV_SECRET = re.compile(r"^\s*(?:export\s+)?\w*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY)\w*\s*=\s*[\"']?([^\s\"'#]{8,})",
-                        re.I | re.M)
+                        re.I)
 PLACEHOLDER = re.compile(r"(?i)change|example|your|xxx|<|\$\{|placeholder|secret_?here|\*\*\*")
 
 
@@ -103,8 +103,9 @@ def check_secrets(sample):
     if services:
         add("secrets.token", services=", ".join(services))
 
-    login = re.search(r"<auth-user-pass>\s*\S+\s+\S+\s*</auth-user-pass>", text)
-    env = ENV_NAME.fullmatch(sample.name) and any(not PLACEHOLDER.search(m[1]) for m in ENV_SECRET.finditer(text))
+    login = re.search(r"<auth-user-pass>\s{0,20}[^\s<]{1,200}\s{1,20}\S{1,200}\s{0,20}</auth-user-pass>", text)
+    env = ENV_NAME.fullmatch(sample.name) and any(
+        (m := ENV_SECRET.match(line)) and not PLACEHOLDER.search(m[1]) for line in text.splitlines() if len(line) < 1000)
     if login or env:
         add("secrets.settings")
 

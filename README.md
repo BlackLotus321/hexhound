@@ -41,6 +41,24 @@ Exit codes: `0` low risk, `1` medium, `2` high, `3` error or incomplete analysis
 
 `hexhound --watch ~/Downloads` analyzes every file that arrives, until you press Ctrl+C. Files that were already there are left alone. On Linux you also get a desktop notification when a file deserves attention. It warns you, but does not block or delete anything: wait for the result before opening the file.
 
+To do it in the background from login, on Linux with systemd:
+
+```bash
+hexhound --watch ~/Downloads --background on
+journalctl --user -u hexhound-watch    # what it found
+hexhound --background off
+```
+
+It does not need root.
+
+## Large files
+
+Files over 100 MB are not analyzed, but the summary gives their SHA-256. To check a download of any size against the value on its official site:
+
+```bash
+hexhound linux.iso --sha256 519c8483...
+```
+
 ## Right-click in Dolphin
 
 On KDE, `hexhound --dolphin on` adds "Analyze with HexHound" to the menu of files and folders, and shows the report in the browser. `--dolphin off` removes it. In other systems, `hexhound file --open` does the same from the terminal. The page is kept in the cache folder, only for your user, and the next one replaces it.
@@ -65,6 +83,7 @@ All texts are in `hexhound/i18n.py`. JSON keys and ids never change with the lan
 | jar | Java programs: running commands, encrypted code, remote control |
 | email | Saved emails (`.eml`, and `.msg` from Outlook): false sender, SPF/DKIM/DMARC results, misleading links, and every attachment |
 | zip | ZIP, RAR and 7z: programs, double extensions, password, bombs, and every file inside |
+| package | Linux packages (`.deb`, Arch), `.tar`, `.gz`, `.bz2`, `.xz` and `.zst`: dangerous install scripts, names that escape the folder, and every file inside |
 | secrets | Passwords, private keys, access keys and recovery codes in plain text |
 | reputation | Hash on MalwareBazaar, only with `--online` |
 
@@ -74,9 +93,9 @@ To use reputation, create a key at https://auth.abuse.ch and set `ABUSECH_AUTH_K
 
 Save the message as an `.eml` file: in Thunderbird, File > Save As; in Gmail, the menu of the message > Download message. Do not open its links or attachments. HexHound opens nothing online and does not judge the text of the message, so a well written scam may get a low risk.
 
-## ZIP, RAR and 7z files
+## Archives and packages
 
-Each file inside is analyzed in memory, never extracted to disk, up to 3 levels deep, 2000 files and 200 MB. If something is left out, the report says the analysis is incomplete. Only the hash of the archive itself is looked up online.
+Each file inside is analyzed in memory, never extracted to disk, up to 3 levels deep, 10,000 files and 1 GB (200 MB in RAR and 7z). If something is left out, the report says the analysis is incomplete. Only the hash of the archive itself is looked up online.
 
 RAR is a closed format, so reading what is inside needs `bsdtar`, a free program, or 7-Zip. macOS and Arch Linux have it, and recent versions of Windows include it as `tar`. On Debian and Ubuntu, install `libarchive-tools`; on Fedora, `bsdtar`. On Windows, if RAR files are reported as incomplete, install [7-Zip](https://www.7-zip.org). It is also used for some 7z files: these are copied to a temporary file, still compressed, which is deleted right away. Without it, HexHound checks only the names and says so. Some old RAR files and archives split in parts cannot be read.
 

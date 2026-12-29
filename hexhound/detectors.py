@@ -28,6 +28,8 @@ def user_rules_dir():
 
 
 DECOMPRESSION_LIMIT = 20 * 1024 * 1024
+MAX_PDF_STREAMS = 200_000
+MAX_PDF_TEXT = 100 * 1024 * 1024
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 
 EXECUTABLE_EXTENSIONS = {"exe", "scr", "com", "pif", "dll", "bat", "cmd", "ps1", "vbs", "vbe", "js",
@@ -96,6 +98,11 @@ def _read_member(archive, info, limit=DECOMPRESSION_LIMIT):
         return f.read(limit)
 
 
+def escapes(name):
+    """A name made to be written outside the folder where the archive is extracted."""
+    return ".." in re.split(r"[\\/]", name)
+
+
 def _split_name(name):
     return name.lower().rstrip(". ").split(".")
 
@@ -127,6 +134,10 @@ def identify(data):
     if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
         kind = "msg" if outlook.is_message(data) else "ole"
         return kind, kind
+    if data[:21] == b"!<arch>\ndebian-binary":
+        return "deb", "deb"
+    if data[257:262] == b"ustar":
+        return "tar", "tar"
     if data[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -148,6 +159,7 @@ def identify(data):
         return "zip", "zip"
     for magic, kind in (
         (b"{\\rtf", "rtf"), (b"Rar!", "rar"), (b"7z\xbc\xaf\x27\x1c", "7z"), (b"\x1f\x8b", "gzip"),
+        (b"BZh", "bz2"), (b"\xfd7zXZ\x00", "xz"), (b"\x28\xb5\x2f\xfd", "zst"),
         (b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF8", "gif"),
         (b"L\x00\x00\x00\x01\x14\x02\x00", "lnk"), (b"#!", "script"), (b"dex\n", "dex"),
     ):
@@ -170,12 +182,14 @@ def check_type(sample):
 
     if any(c in sample.name for c in "\u202e\u202d\u2066\u2067"):
         findings.append(Finding("high", "type", "type.bidi_name", mitre="T1036.002"))
-    if ext in EXECUTABLE_EXTENSIONS and previous in HARMLESS_EXTENSIONS:
+    web_code = ext == "js" and previous in ("html", "txt", "csv")  # index.html.js is common in web projects
+    if ext in EXECUTABLE_EXTENSIONS and previous in HARMLESS_EXTENSIONS and not web_code:
         findings.append(Finding("high", "type", "type.double_extension",
                                 {"shown": previous, "real": ext}, "T1036.007"))
     if kind in ("pe", "elf") and ext in HARMLESS_EXTENSIONS:
         findings.append(Finding("critical", "type", "type.disguised_program", {"ext": ext}, "T1036.008"))
-    findings.append(Finding("info", "type", "type.entropy", {"value": f"{entropy(sample.data):.2f}"}))
+    if sample.sha256:  # only for the file itself, not for the ones inside
+        findings.append(Finding("info", "type", "type.entropy", {"value": f"{entropy(sample.data):.2f}"}))
     return findings
 
 
@@ -222,7 +236,7 @@ def _check_ooxml_parts(data):
             name = info.filename.lower()
             if name.endswith(".rels"):
                 xml = _read_member(archive, info).decode("utf-8", "replace")
-                for relation in re.findall(r"<Relationship\b[^>]*>", xml):
+                for relation in re.findall(r"<Relationship\b[^<>]*>", xml):
                     target = re.search(r'Target\s*=\s*["\']([^"\']+)', relation)
                     external = re.search(r'TargetMode\s*=\s*["\']External', relation)
                     if target and external and re.search(r"/(attachedTemplate|oleObject|frame)[\"']", relation):
@@ -282,8 +296,9 @@ def _check_odf(data):
                 if b"encryption-data" in _read_member(archive, info):
                     findings.append(Finding("low", "office", "office.encrypted"))
             elif name.endswith(("content.xml", "styles.xml")):
-                xml = html.unescape(_read_member(archive, info).decode("utf-8", "replace"))
-                for listener in re.findall(r"<(?:\w+:)?event-listener\b[^>]*>", xml):
+                # Without "<" inside, each search ends at the next tag, even in a file made to be slow.
+                xml = _read_member(archive, info).decode("utf-8", "replace")
+                for listener in map(html.unescape, re.findall(r"<(?:\w+:)?event-listener\b[^<>]*>", xml)):
                     event = re.search(r'event-name\s*=\s*["\']([^"\']+)', listener)
                     script = re.search(r'href\s*=\s*["\'](vnd\.sun\.star\.script:[^"\']+)', listener)
                     if script and ".." in urllib.parse.unquote(script.group(1)):
@@ -291,10 +306,15 @@ def _check_odf(data):
                                                 {"target": script.group(1)[:200]}, "T1203"))
                     if script and event and event.group(1) in ODF_OPEN_EVENTS:
                         events.add(event.group(1))
-                for tag, target in re.findall(
+                for tag, attributes in re.findall(
                         r"<(?:\w+:)?(object|object-ole|floating-frame|section-source|plugin|applet|"
-                        r"table-source|cell-range-source)\b[^>]*?href\s*=\s*[\"']"
-                        r"((?:https?|ftp|smb)://[^\"']+|file://[^/\"'][^\"']*|\\\\[^\"']+)", xml):
+                        r"table-source|cell-range-source)\b([^<>]*)>", xml):
+                    link = re.search(r"href\s*=\s*[\"']"
+                                     r"((?:https?|ftp|smb)://[^\"']+|file://[^/\"'][^\"']*|\\\\[^\"']+)",
+                                     html.unescape(attributes))
+                    if not link:
+                        continue
+                    target = link.group(1)
                     if tag in ("table-source", "cell-range-source"):
                         findings.append(Finding("low", "office", "office.external_data", {"target": target[:200]}))
                     else:
@@ -327,18 +347,38 @@ def check_office(sample):
     return findings + _check_macros(sample)
 
 
-def _pdf_text(data):
+def _inflate(data, limit):
+    """Decompresses what it can, up to a limit. Returns the text and the bytes produced, even if damaged."""
+    decoder, output = zlib.decompressobj(), bytearray()
+    try:
+        # In small pieces, because zlib copies what is left of its input each time.
+        for start in range(0, len(data), 65536):
+            piece = data[start:start + 65536]
+            while piece and len(output) < limit:
+                output += decoder.decompress(piece, limit - len(output))
+                piece = decoder.unconsumed_tail
+            if decoder.eof or len(output) >= limit:
+                break
+    except zlib.error:
+        pass
+    return bytes(output)
+
+
+def _pdf_text(sample):
     """Joins the raw PDF with its decompressed Flate streams, up to a total limit."""
-    parts, total = [data], 0
-    for match in re.finditer(rb"stream\r?\n", data):
-        if data[max(0, match.start() - 3):match.start()] == b"end" or total >= DECOMPRESSION_LIMIT:
+    data = sample.data
+    view, parts, total, end = memoryview(data), [data], 0, 0
+    for count, match in enumerate(re.finditer(rb"stream\r?\n", data)):
+        if total >= MAX_PDF_TEXT or count > MAX_PDF_STREAMS:
+            sample.partial = True
+            break
+        start = match.end()
+        if data[max(0, match.start() - 3):match.start()] == b"end":
             continue
-        end = data.find(b"endstream", match.end())
-        try:
-            block = zlib.decompressobj().decompress(data[match.end():end if end > 0 else len(data)],
-                                                    DECOMPRESSION_LIMIT - total)
-        except zlib.error:
-            continue
+        if end < start:  # searched only when needed: a hostile file has thousands of streams without an end
+            end = data.find(b"endstream", start)
+            end = len(data) if end < 0 else end
+        block = _inflate(view[start:end], min(DECOMPRESSION_LIMIT, MAX_PDF_TEXT - total))
         # Only streams with objects or scripts matter, not image content.
         if b"/" in block:
             parts.append(block)
@@ -350,7 +390,7 @@ def _pdf_text(data):
 def check_pdf(sample):
     if identify(sample.data)[0] != "pdf":
         return None
-    text = _pdf_text(sample.data)
+    text = _pdf_text(sample)
 
     def has(name):
         return re.search(rb"/" + name + rb"(?![A-Za-z0-9])", text) is not None
@@ -440,6 +480,9 @@ def check_zip(sample):
             programs.append(entry.name)
             if len(parts) > 2 and parts[-2].strip() in HARMLESS_EXTENSIONS:
                 doubles.append(entry.name)
+    outside = [e.name for e in entries if escapes(e.name)]
+    if outside:
+        findings.append(Finding("high", "zip", "zip.outside_path", {"names": ", ".join(outside[:5])}))
     if doubles:
         findings.append(Finding("high", "zip", "zip.double_extension",
                                 {"names": ", ".join(doubles[:5])}, "T1036.007"))

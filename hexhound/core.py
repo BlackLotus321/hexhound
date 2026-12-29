@@ -9,12 +9,13 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import VERSION, android, archives, detectors, exposed, i18n, java, mail, shortcut, trust
+from . import VERSION, android, archives, detectors, exposed, i18n, java, mail, packages, shortcut, trust
 from .i18n import HexHoundError
 
 MAX_SIZE = 100 * 1024 * 1024
-MAX_INNER_SIZE = 200 * 1024 * 1024
-MAX_INNER_FILES = 2000
+MAX_INNER_SIZE = 1024 * 1024 * 1024  # all together, read one at a time
+MAX_INNER_FILE = 200 * 1024 * 1024  # kept in memory at once
+MAX_INNER_FILES = 10_000
 MAX_DEPTH = 3
 RISKS = ["low", "medium", "high"]
 # "private" marks passwords and keys in plain text: worth a warning, but not a sign of malware.
@@ -22,7 +23,7 @@ POINTS = {"info": 0, "private": 0, "low": 1, "medium": 3, "high": 5, "critical":
 
 # Files that hold other files, and the module that must be on to look inside.
 CONTAINERS = {"zip": "zip", "rar": "zip", "7z": "zip", "apk": "apk", "jar": "jar", "ooxml": "office", "odf": "office",
-              "email": "email", "msg": "email"}
+              "email": "email", "msg": "email", **dict.fromkeys(packages.KINDS, "package")}
 APPS = ("apk", "jar")
 
 # To add a module, write its function in detectors.py or in a file of its own, add it here
@@ -38,6 +39,7 @@ MODULES = {
     "jar": java.check_jar,
     "email": mail.check_email,
     "zip": detectors.check_zip,
+    "package": packages.check_package,
     "secrets": exposed.check_secrets,
     "reputation": detectors.check_reputation,
 }
@@ -193,7 +195,8 @@ def _packed_files(data, kind, budget, report, found, location):
     if all(e.encrypted for e in entries):  # empty, or behind a password, which the zip module reports
         return
     try:
-        files, complete, note = archives.read_files(data, kind, entries, budget.files, budget.size)
+        files, complete, note = archives.read_files(data, kind, entries, budget.files,
+                                                    min(budget.size, MAX_INNER_FILE))
     except archives.MissingTool:
         found.append(detectors.Finding("low", "zip", "zip.missing_tool", location=location))
         report.runs["zip"].findings += 1
@@ -208,6 +211,27 @@ def _packed_files(data, kind, budget, report, found, location):
         budget.size -= len(content)
         if not _is_covered(name, kind):
             yield name, content
+
+
+def _streamed_files(sample, kind, budget, report):
+    """Yields (name, content) from TAR archives, compressed files and Linux packages."""
+    try:
+        for member in packages.members(sample.data, kind, sample.name):
+            if budget.files <= 0 or budget.size <= 0:
+                report.partial = True
+                return
+            budget.files -= 1
+            limit = min(budget.size, MAX_INNER_FILE)
+            try:
+                content = member.read(limit)
+            except packages.LimitReached:
+                budget.size -= limit
+                report.partial = True
+                continue
+            budget.size -= len(content)
+            yield member.name, content
+    except Exception:  # damaged or endless
+        report.partial = True
 
 
 def _inner_files(data, kind, budget, report):
@@ -229,14 +253,14 @@ def _inner_files(data, kind, budget, report):
             budget.files -= 1
             try:
                 with archive.open(entry) as f:
-                    content = f.read(budget.size + 1)
+                    content = f.read(min(budget.size, MAX_INNER_FILE) + 1)
             except Exception:  # damaged entry or unsupported compression
                 report.partial = True
                 continue
-            if len(content) > budget.size:
-                budget.size = 0
+            if len(content) > min(budget.size, MAX_INNER_FILE):
+                budget.size -= MAX_INNER_FILE
                 report.partial = True
-                return
+                continue
             budget.size -= len(content)
             yield entry.filename, content
 
@@ -248,7 +272,8 @@ def _inspect(sample, report, selected, online, budget, location="", depth=0):
     is_document = kind in ("ooxml", "odf")
     if kind in CONTAINERS and (selected is None or CONTAINERS[kind] in selected):
         # Apps are full of names such as index.html.js and of public keys, which are normal there.
-        inner_selected = set(MODULES if selected is None else selected) - {"type", "secrets"} if kind in APPS else selected
+        inner_selected = set(MODULES if selected is None else selected) - {"type", "secrets"} if (
+            kind in APPS or kind in packages.KINDS and packages.is_system_package(sample.data, kind)) else selected
         if depth >= MAX_DEPTH:
             report.partial = True
         else:
@@ -256,6 +281,8 @@ def _inspect(sample, report, selected, online, budget, location="", depth=0):
                 inner_files = _attachments(sample.data, budget, report)
             elif kind in ("rar", "7z"):
                 inner_files = _packed_files(sample.data, kind, budget, report, found, location)
+            elif kind in packages.KINDS:
+                inner_files = _streamed_files(sample, kind, budget, report)
             else:
                 inner_files = _inner_files(sample.data, kind, budget, report)
             for name, content in inner_files:
@@ -263,7 +290,8 @@ def _inspect(sample, report, selected, online, budget, location="", depth=0):
                 inner_kind, _ = detectors.identify(content)
                 if is_document:
                     # The office module already reads the normal parts of a document.
-                    if inner_kind not in ("pe", "elf", "lnk", "zip", "rar", "7z", "apk", "jar", "ooxml", "odf", "pdf"):
+                    if inner_kind not in ("pe", "elf", "lnk", "zip", "rar", "7z", "apk", "jar", "ooxml", "odf", "pdf",
+                                          *packages.KINDS):
                         continue
                     if inner_kind in ("pe", "elf", "lnk", "apk", "jar"):
                         found.append(detectors.Finding("high", "office", "office.embedded_program",
@@ -280,12 +308,25 @@ def _inspect(sample, report, selected, online, budget, location="", depth=0):
         report.score, report.risk = score, risk
 
 
+def file_hash(path):
+    """SHA-256 of a file of any size, without loading it into memory."""
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else _slow_hash(f)
+
+
+def _slow_hash(f):  # Python 3.10
+    digest = hashlib.sha256()
+    while block := f.read(1024 * 1024):
+        digest.update(block)
+    return digest.hexdigest()
+
+
 def analyze(path, selected=None, online=False):
     path = Path(path)
     if not path.is_file():
         raise HexHoundError("error.not_regular")
     if path.stat().st_size > MAX_SIZE:
-        raise HexHoundError("error.too_big", limit=MAX_SIZE // 1024 // 1024)
+        raise HexHoundError("error.too_big", limit=MAX_SIZE // 1024 // 1024, sha256=file_hash(path))
 
     start = time.perf_counter()
     data = path.read_bytes()

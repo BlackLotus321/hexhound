@@ -191,3 +191,38 @@ rule Starts_With_Windows
     condition:
         $run
 }
+
+rule Linux_Script_Download_Execute
+{
+    meta:
+        severity = "medium"
+        mitre = "T1059.004"
+        title_en = "Script that downloads and runs code"
+        title_pt = "Script que descarrega e executa código"
+        description_en = "Common in installers, and also in malware for Linux."
+        description_pt = "Comum em instaladores e também em malware para Linux."
+        advice_en = "Read what it downloads before running it."
+        advice_pt = "Vê o que descarrega antes de o executares."
+    strings:
+        $pipe = /\n[^#\n]{0,300}\b(curl|wget)\b[^\n|;]{0,300}\|\s*(sudo\s+)?(ba|da|z)?sh\b/
+    condition:
+        filesize < 1MB and uint16(0) == 0x2123 and $pipe
+}
+
+rule Linux_Reverse_Shell
+{
+    meta:
+        severity = "high"
+        mitre = "T1059.004"
+        title_en = "Gives control of the computer to someone else"
+        title_pt = "Entrega o controlo do computador a outra pessoa"
+        description_en = "Opens a command line for whoever is on the other side."
+        description_pt = "Abre uma linha de comandos para quem está do outro lado."
+        advice_en = "Do not run it."
+        advice_pt = "Não executes."
+    strings:
+        $bash = /sh\s+-i\s*[0-9]?[>&]{1,2}\s*\/dev\/(tcp|udp)\//
+        $nc = /\b(nc|ncat|netcat)\b[^\n]{0,100}\s-e\s+\/bin\/(ba|da|z)?sh\b/
+    condition:
+        filesize < 1MB and any of them
+}

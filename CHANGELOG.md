@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0
+
+- Linux packages (`.deb` and Arch), TAR and compressed files, with their install scripts.
+- `--background on` keeps watching a folder from login, with systemd.
+- Files over 100 MB get their SHA-256, and `--sha256` compares a file with the published value.
+- Archives can have up to 10,000 files and 1 GB.
+- Fixed: files made on purpose (PDF, `.env`, Office) could keep the analysis busy for minutes.
+
 ## 0.8.0
 
 - Easy install with pipx.

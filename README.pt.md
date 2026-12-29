@@ -41,6 +41,24 @@ Códigos de saída: `0` risco baixo, `1` médio, `2` alto, `3` erro ou análise 
 
 `hexhound --watch ~/Downloads` analisa cada ficheiro que chega, até carregares em Ctrl+C. Os que já lá estavam ficam como estão. Em Linux recebes também uma notificação quando um ficheiro merece atenção. Avisa, mas não bloqueia nem apaga nada: espera pelo resultado antes de abrires o ficheiro.
 
+Para o fazer em segundo plano desde o início de sessão, em Linux com systemd:
+
+```bash
+hexhound --watch ~/Downloads --background on
+journalctl --user -u hexhound-watch    # o que encontrou
+hexhound --background off
+```
+
+Não precisa de root.
+
+## Ficheiros grandes
+
+Os ficheiros com mais de 100 MB não são analisados, mas o resumo dá o SHA-256. Para comparar uma transferência de qualquer tamanho com o valor do site oficial:
+
+```bash
+hexhound linux.iso --sha256 519c8483...
+```
+
 ## Botão direito no Dolphin
 
 No KDE, `hexhound --dolphin on` junta "Analisar com o HexHound" ao menu dos ficheiros e pastas, e mostra o relatório no navegador. `--dolphin off` retira-o. Noutros sistemas, `hexhound ficheiro --open` faz o mesmo a partir do terminal. A página fica na pasta de cache, só para o teu utilizador, e a seguinte substitui-a.
@@ -65,6 +83,7 @@ Todos os textos estão em `hexhound/i18n.py`. As chaves e os ids do JSON não mu
 | jar | Programas Java: executar comandos, código cifrado, controlo remoto |
 | email | Emails guardados (`.eml`, e `.msg` do Outlook): remetente falso, resultados de SPF/DKIM/DMARC, links enganadores e cada anexo |
 | zip | ZIP, RAR e 7z: programas, extensões duplas, palavra-passe, bombas e cada ficheiro lá dentro |
+| pacote | Pacotes Linux (`.deb`, Arch), `.tar`, `.gz`, `.bz2`, `.xz` e `.zst`: scripts de instalação perigosos, nomes que fogem da pasta e cada ficheiro lá dentro |
 | segredos | Palavras-passe, chaves privadas, chaves de acesso e códigos de recuperação à vista |
 | reputacao | Hash no MalwareBazaar, só com `--online` |
 
@@ -74,9 +93,9 @@ Para usar a reputação, cria uma chave em https://auth.abuse.ch e define `ABUSE
 
 Guarda a mensagem como ficheiro `.eml`: no Thunderbird, Ficheiro > Guardar como; no Gmail, o menu da mensagem > Transferir mensagem. Não abras os links nem os anexos. O HexHound não abre nada online e não avalia o texto da mensagem, por isso uma burla bem escrita pode dar risco baixo.
 
-## Ficheiros ZIP, RAR e 7z
+## Arquivos e pacotes
 
-Cada ficheiro lá dentro é analisado em memória, nunca extraído para o disco, até 3 níveis, 2000 ficheiros e 200 MB. Se algo ficar de fora, o relatório diz que a análise está incompleta. Só o hash do próprio arquivo é consultado online.
+Cada ficheiro lá dentro é analisado em memória, nunca extraído para o disco, até 3 níveis, 10 000 ficheiros e 1 GB (200 MB em RAR e 7z). Se algo ficar de fora, o relatório diz que a análise está incompleta. Só o hash do próprio arquivo é consultado online.
 
 O RAR é um formato fechado, por isso ler o que está lá dentro precisa do `bsdtar`, um programa livre, ou do 7-Zip. O macOS e o Arch Linux já o têm, e as versões recentes do Windows incluem-no com o nome `tar`. Em Debian e Ubuntu, instala `libarchive-tools`; em Fedora, `bsdtar`. Em Windows, se os RAR aparecerem como análise incompleta, instala o [7-Zip](https://www.7-zip.org). Também é usado em alguns 7z: esses são copiados para um ficheiro temporário, ainda comprimidos, que é logo apagado. Sem ele, o HexHound verifica só os nomes e avisa. Alguns RAR antigos e arquivos divididos em partes não podem ser lidos.
 
