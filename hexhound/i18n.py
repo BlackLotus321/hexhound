@@ -696,6 +696,51 @@ FINDINGS = {
             "The Python code inside is not analyzed.",
             "Common in honest tools, and also in password stealers.",
         ),
+        "email.no_address": (
+            "The sender has no real address",
+            "{address}. An honest email always says which address it came from.",
+            "Do not reply or open the links.",
+        ),
+        "email.odd_words": (
+            "Words with letters from another alphabet",
+            "{names}. They look normal, but were written like this to get past the filters.",
+            "Do not open the links.",
+        ),
+        "email.free_sender": (
+            "Sent from a free trial address",
+            "{domain}. Anyone creates one in minutes, and the links lead to another site.",
+            "Companies write from their own domain. Do not open the links.",
+        ),
+        "email.filler": (
+            "Meaningless text to confuse the filters",
+            "The message has long strings of random letters and numbers, usually hidden from the reader.",
+            "Do not open the links.",
+        ),
+        "email.pressure": (
+            "Words typical of scams",
+            "{names}. Honest emails also use them, but scams live on haste and prizes.",
+            "Go to the official site yourself, without using the links in the email.",
+        ),
+        "email.easy_money": (
+            "Promise of money from a stranger",
+            "{names}. An inheritance, donation or business that ends with a request for money or personal data.",
+            "Do not reply.",
+        ),
+        "email.blackmail": (
+            "Blackmail with payment in bitcoin",
+            "Says that it recorded you or invaded your computer. It is almost always a lie sent to thousands of people.",
+            "Do not pay or reply. If it shows a password of yours, change it everywhere you use it.",
+        ),
+        "email.cloud_page": (
+            "Links straight to a cloud storage page",
+            "{links}. Companies link to their own site. Scams use these because the filters trust the big clouds.",
+            "Do not open the links or type passwords there.",
+        ),
+        "email.free_page": (
+            "Links to free pages or shortened addresses",
+            "{links}. Common in honest emails, but they hide who is behind the page.",
+            "",
+        ),
         "email.false_address": (
             "The sender's name shows a different address",
             "Shows {shown} but comes from {real}.",
@@ -1151,6 +1196,51 @@ FINDINGS = {
             "Programa Python convertido em .exe",
             "O código Python lá dentro não é analisado.",
             "Comum em ferramentas legítimas e também em malware que rouba palavras-passe.",
+        ),
+        "email.no_address": (
+            "O remetente não tem um endereço verdadeiro",
+            "{address}. Um email honesto diz sempre de que endereço veio.",
+            "Não respondas nem abras os links.",
+        ),
+        "email.odd_words": (
+            "Palavras com letras de outro alfabeto",
+            "{names}. Parecem normais, mas foram escritas assim para passar pelos filtros.",
+            "Não abras os links.",
+        ),
+        "email.free_sender": (
+            "Enviado de um endereço gratuito de testes",
+            "{domain}. Qualquer pessoa cria um em minutos, e os links levam a outro site.",
+            "As empresas escrevem do seu próprio domínio. Não abras os links.",
+        ),
+        "email.filler": (
+            "Texto sem sentido para confundir os filtros",
+            "A mensagem tem longas sequências de letras e números ao acaso, normalmente escondidas do leitor.",
+            "Não abras os links.",
+        ),
+        "email.pressure": (
+            "Palavras típicas de burlas",
+            "{names}. Os emails honestos também as usam, mas as burlas vivem da pressa e dos prémios.",
+            "Vai tu ao site oficial, sem usar os links do email.",
+        ),
+        "email.easy_money": (
+            "Promessa de dinheiro de um desconhecido",
+            "{names}. Uma herança, doação ou negócio que acaba num pedido de dinheiro ou de dados pessoais.",
+            "Não respondas.",
+        ),
+        "email.blackmail": (
+            "Chantagem com pagamento em bitcoin",
+            "Diz que te gravou ou que invadiu o teu computador. É quase sempre mentira, enviada a milhares de pessoas.",
+            "Não pagues nem respondas. Se mostrar uma palavra-passe tua, muda-a em todo o lado onde a usas.",
+        ),
+        "email.cloud_page": (
+            "Links diretos para uma página de armazenamento na nuvem",
+            "{links}. As empresas ligam para o seu próprio site. As burlas usam estas porque os filtros confiam nas grandes nuvens.",
+            "Não abras os links nem escrevas lá palavras-passe.",
+        ),
+        "email.free_page": (
+            "Links para páginas gratuitas ou endereços encurtados",
+            "{links}. Comum em emails honestos, mas escondem quem está por trás da página.",
+            "",
         ),
         "email.false_address": (
             "O nome do remetente mostra outro endereço",

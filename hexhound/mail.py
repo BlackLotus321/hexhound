@@ -8,13 +8,14 @@ from email.utils import getaddresses
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
-from . import outlook
+from . import outlook, scams
 from .detectors import EXECUTABLE_EXTENSIONS, Finding, identify
 
 MAX_BODY = 5 * 1024 * 1024
 MAX_PARTS = 2000
 MAX_HEADER = 2000  # longer ones are cut: they are only meant to slow the analysis down
 MAX_LINKS = 5000
+MAX_TEXT = 50_000  # characters searched for typical words
 
 # Names often used in scams -> domains that really belong to them. Add yours here.
 BRANDS = {
@@ -29,7 +30,20 @@ BRANDS = {
     "google": "google.com google-analytics.com", "netflix": "netflix.com", "dhl": "dhl.com",
     "fedex": "fedex.com", "whatsapp": "whatsapp.com", "facebook": "facebook.com facebookmail.com",
     "instagram": "instagram.com", "linkedin": "linkedin.com",
+    "bradesco": "bradesco.com.br bradesco.com", "itau": "itau.com.br", "correios": "correios.com.br correios.pt correios.es",
+    "mercado pago": "mercadopago.com mercadopago.com.br", "mercado livre": "mercadolivre.com.br mercadolivre.com",
+    "receita federal": "gov.br", "detran": "gov.br", "spotify": "spotify.com", "disney+": "disneyplus.com",
+    "docusign": "docusign.com docusign.net", "dropbox": "dropbox.com dropboxmail.com", "office 365": "microsoft.com office.com",
+    "microsoft 365": "microsoft.com office.com", "coinbase": "coinbase.com", "binance": "binance.com",
+    "metamask": "metamask.io consensys.io", "ledger": "ledger.com", "trust wallet": "trustwallet.com", "trezor": "trezor.io",
+    "revolut": "revolut.com", "wells fargo": "wellsfargo.com", "american express": "americanexpress.com aexp.com",
+    "sparkasse": "sparkasse.de", "volksbank": "volksbank.de vr.de", "postbank": "postbank.de", "ing-diba": "ing.de",
+    "deutsche bahn": "bahn.de deutschebahn.com", "digid": "digid.nl", "postnl": "postnl.nl postnl.com", "ups": "ups.com",
+    "usps": "usps.com", "costco": "costco.com", "mcafee": "mcafee.com", "norton": "norton.com nortonlifelock.com gen.com",
+    "icloud": "icloud.com apple.com", "shein": "shein.com sheingroup.com",
 }
+# Also ordinary words or surnames: they only count when the name shown is nothing else.
+SHORT_BRANDS = {"ledger", "norton", "ups", "costco", "digid"}
 COUNTRY_ENDINGS = {"com", "pt", "es", "fr", "de", "it", "eu", "ie", "nl", "co.uk", "com.br"}
 FREE_MAIL = {"gmail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com", "aol.com",
              "proton.me", "protonmail.com", "gmx.com", "mail.com", "sapo.pt", "outlook.pt", "live.com.pt"}
@@ -51,14 +65,20 @@ def _decode(value):
         return " ".join(str(value).split())
 
 
+def _values(message, name):
+    """Every value of a header. Some programs write accents without encoding them."""
+    return [str(value).encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+            for header, value in message.raw_items() if header.lower() == name.lower()]
+
+
 def _header(message, name):
-    values = message.get_all(name) or [""]
+    values = _values(message, name) or [""]
     return _decode(str(values[0])[:MAX_HEADER])
 
 
 def _address(message, name):
     """(display name, address) of a header."""
-    values = message.get_all(name) or []
+    values = _values(message, name)
     # Split before decoding: an encoded name may hide commas or other addresses.
     found = getaddresses([" ".join(str(values[0])[:MAX_HEADER].split())]) if values else []
     if not found:
@@ -84,7 +104,8 @@ def _belongs(host, brand):
 
 def _brand_in_name(name):
     name = _plain(name)
-    return next((b for b in BRANDS if re.search(rf"(?<!\w){re.escape(b)}(?!\w)", name)), None)
+    return next((b for b in BRANDS if (name == b if b in SHORT_BRANDS else
+                                       re.search(rf"(?<!\w){re.escape(b)}(?!\w)", name))), None)
 
 
 def _brand_in_host(host):
@@ -105,16 +126,26 @@ def _mixed_letters(host):
     return False
 
 
+def _disguised(word):
+    """Greek or Cyrillic letters inside a Latin word, to get past the filters."""
+    alphabets = {unicodedata.name(c, "?").split()[0] for c in word if c.isalpha()}
+    return "LATIN" in alphabets and bool(alphabets & {"GREEK", "CYRILLIC", "ARMENIAN", "CHEROKEE", "MYANMAR", "GEORGIAN"}) and (
+        sum(c.isalpha() for c in word) > 3)
+
+
 class _Page(HTMLParser):
     """Links with their visible text, and forms."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.links, self.password, self.form = [], False, False
+        self.words, self._hidden = [], 0
         self._target, self._text = None, []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag in ("style", "script", "title"):
+            self._hidden += 1
         if tag == "a":
             self._close()
             self._target = attrs.get("href") or ""
@@ -124,10 +155,14 @@ class _Page(HTMLParser):
             self.password = True
 
     def handle_data(self, data):
+        if not self._hidden:
+            self.words.append(data)
         if self._target is not None:
             self._text.append(data)
 
     def handle_endtag(self, tag):
+        if tag in ("style", "script", "title") and self._hidden:
+            self._hidden -= 1
         if tag == "a":
             self._close()
 
@@ -205,13 +240,15 @@ def server_checks(message):
     Headers are added on top, so only the first server is trusted: the ones below may be made up.
     """
     results, trusted = {}, None
-    for value in message.get_all("Authentication-Results") or []:
+    for value in _values(message, "Authentication-Results"):
         value = re.sub(r"\([^()]*\)", " ", " ".join(str(value)[:MAX_HEADER].split()))
         server, _, checks = value.partition(";")
-        trusted = trusted or server.strip().lower()
+        if "=" in server:  # Outlook does not write the name of the server first
+            server, checks = "", value
+        trusted = server.strip().lower() if trusted is None else trusted
         if server.strip().lower() != trusted:
             break
-        for method, result in re.findall(r"\b(spf|dkim|dmarc)\s*=\s*(\w+)", checks.lower()):
+        for method, result in re.findall(r"\b(spf|dkim|dmarc|compauth)\s*=\s*(\w+)", checks.lower()):
             # One valid DKIM signature is enough.
             if method not in results or (method == "dkim" and result == "pass"):
                 results[method] = result
@@ -236,6 +273,14 @@ def _check_sender(message, checks):
         add("medium", "email.similar_domain", domain=domain)
     if domain and _mixed_letters(domain):
         add("medium", "email.odd_letters", domain=domain)
+    # Exchange writes the senders of its own company in another format.
+    if message.get("From") and ("." not in domain or "\ufffd" in domain) and not re.search(
+            r"/o=|@localhost$", address):
+        add("medium", "email.no_address", address=(address or name or "-")[:100])
+    subject = _header(message, "Subject")
+    odd = [word for text in (name, subject) for word in text.split() if _disguised(word)]
+    if odd:
+        add("medium", "email.odd_words", names=", ".join(odd[:5])[:150])
 
     reply = _address(message, "Reply-To")[1]
     reply_domain = reply.rpartition("@")[2]
@@ -244,15 +289,16 @@ def _check_sender(message, checks):
     elif domain and reply_domain and main_domain(reply_domain) != main_domain(domain):
         add("info", "email.reply_other", address=reply, mitre="")
 
-    spf, dkim, dmarc = (checks.get(k) for k in ("spf", "dkim", "dmarc"))
+    spf, dkim, dmarc, all_together = (checks.get(k) for k in ("spf", "dkim", "dmarc", "compauth"))
+    unprotected = dmarc in (None, "none", "permerror", "temperror")
     listed = ", ".join(f"{k.upper()} {v}" for k, v in checks.items())
-    if dmarc == "fail" or (not dmarc and spf in ("fail", "softfail") and dkim != "pass"):
+    if dmarc == "fail" or all_together == "fail" or (unprotected and spf in ("fail", "softfail") and dkim != "pass"):
         add("medium", "email.not_verified", results=listed)
     elif checks:
         add("info", "email.checks", results=listed, mitre="")
     else:
         add("info", "email.no_checks", mitre="")
-    add("info", "email.summary", mitre="", sender=address or "?", subject=_header(message, "Subject")[:150] or "-",
+    add("info", "email.summary", mitre="", sender=address or "?", subject=subject[:150] or "-",
         date=_header(message, "Date")[:60] or "-")
     return findings
 
@@ -294,10 +340,63 @@ def _check_links(links, sender, verified):
             add("medium", "email.odd_link", host)
         elif _brand_in_host(host):
             add("medium", "email.similar_link", host)
-        if parts.path.rpartition(".")[2].lower() in RISKY_DOWNLOADS:
+        ending = parts.path.rpartition(".")[2].lower()
+        if ending in RISKY_DOWNLOADS and not (ending in ("dll", "exe") and parts.query):  # old sites run on .dll?... pages
             add("medium", "email.download_link", short, "T1204.001")
     return [Finding(severity, "email", key, {"links": ", ".join(list(dict.fromkeys(values))[:5])}, mitre)
             for (severity, key, mitre), values in found.items()]
+
+
+def _check_words(message, text, links, findings, checks):
+    """Typical words of a scam, which only count together with something wrong in the sender or the links."""
+    found = []
+    address = _address(message, "From")[1]
+    domain = address.rpartition("@")[2]
+    sender = main_domain(domain)
+    others = {h for h in (_host(link)[0] for link, _ in links[:MAX_LINKS]) if h and main_domain(h) != sender}
+    free = sorted({h for h in others if scams.is_free_page(h)})
+    known = {f.key for f in findings}
+    text = _plain(_header(message, "Subject") + " . " + text[:MAX_TEXT])
+
+    # Free sender whose links lead to somewhere else, apart from the site of the service itself.
+    if scams.is_free_sender(domain) and any(not re.search(r"(?:microsoft|office|google|zendesk)\.com$", h) for h in others):
+        found.append(Finding("medium", "email", "email.free_sender", {"domain": domain}, "T1566"))
+    cloud = [h for h in free if scams.is_cloud_page(h)]
+    if cloud:
+        found.append(Finding("medium", "email", "email.cloud_page", {"links": ", ".join(cloud[:5])}, "T1566.002"))
+        free = [h for h in free if h not in cloud]
+    if re.search(r"(?<!\S)(?=[a-z]*\d)(?=\d*[a-z])[a-z0-9]{100,}(?!\S)", text):
+        found.append(Finding("medium", "email", "email.filler", mitre="T1027"))
+
+    strange = bool(found or known & {
+        "email.not_verified", "email.false_name", "email.false_address", "email.similar_domain", "email.reply_free",
+        "email.no_address", "email.odd_words", "email.number_link", "email.odd_link", "email.similar_link"})
+    unknown_sender = domain in FREE_MAIL or strange
+    money = {m.group(0) for m in scams.MONEY.finditer(text)}
+    blackmail = {m.group(0) for m in scams.BLACKMAIL.finditer(text)}
+    if len(blackmail) >= 2 and (scams.BITCOIN.search(message_text(message)) or "bitcoin" in text):
+        found.append(Finding("high", "email", "email.blackmail", mitre="T1657"))
+    elif len(money) >= 3 or (len(money) >= 2 and unknown_sender):
+        found.append(Finding("medium", "email", "email.easy_money", {"names": ", ".join(sorted(money)[:4])}, "T1657"))
+    else:
+        words = [m.group(0) for m in (scams.PRESSURE.search(text), scams.PRIZE.search(text)) if m]
+        proven = checks.get("dmarc") == "pass"
+        if words and (unknown_sender or (free and not proven)):
+            found.append(Finding("medium", "email", "email.pressure", {"names": ", ".join(words)[:150]}, "T1566"))
+        elif words:
+            found.append(Finding("info", "email", "email.pressure", {"names": ", ".join(words)[:150]}))
+    if free:
+        found.append(Finding("info" if checks.get("dmarc") == "pass" else "low", "email", "email.free_page",
+                             {"links": ", ".join(free[:5])}, "T1566.002"))
+    return found
+
+
+def message_text(message):
+    """Text of the message as written, for addresses where capital letters matter."""
+    class Ignored:
+        partial = False
+    return " ".join(_body_text(p, Ignored)[:MAX_TEXT] for p in _parts(message)
+                    if not _is_attachment(p) and p.get_content_maintype() == "text")
 
 
 def check_email(sample):
@@ -312,7 +411,7 @@ def check_email(sample):
     findings = _check_sender(message, checks)
     sender = main_domain(_address(message, "From")[1].rpartition("@")[2])
 
-    links, form, risky, pages, names = [], False, [], [], []
+    links, form, risky, pages, names, words = [], False, [], [], [], []
     for part in _parts(message):
         if _is_attachment(part):
             name = _decode(part.get_filename() or "")
@@ -331,13 +430,17 @@ def check_email(sample):
         elif part.get_content_type() == "text/html":
             page = read_page(_body_text(part, sample))
             links += page.links
+            words.append(" ".join(page.words))
             form = form or page.password
         elif part.get_content_maintype() == "text":
-            links += [(link, "") for link in re.findall(r"https?://[^\s<>\"']+", _body_text(part, sample))]
+            text = _body_text(part, sample)
+            links += [(link, "") for link in re.findall(r"https?://[^\s<>\"']+", text)]
+            words.append(text)
 
     if len(links) > MAX_LINKS:
         sample.partial = True
     findings += _check_links(links, sender, checks.get("dmarc") == "pass")
+    findings += _check_words(message, " ".join(words), links, findings, checks)
     if form:
         findings.append(Finding("high", "email", "email.password_form", mitre="T1566"))
     if risky:

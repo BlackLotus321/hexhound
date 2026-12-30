@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.6
+
+- Emails: many more signs of phishing, found with thousands of real scams: senders without a real address, free trial senders, cloud storage links, filler text, letters from other alphabets, and words of haste, prizes, easy money and blackmail in several languages. These words only count together with other signs.
+- Reads the server checks written by Outlook and Hotmail, and subjects with accents that were not encoded.
+- More known names (banks, deliveries, crypto wallets), and fewer false alarms with old web addresses.
+
 ## 0.9.5
 
 - `--key on` asks for the MalwareBazaar key, tries it and saves it. Before, it had to be set by hand in every terminal.

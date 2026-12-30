@@ -81,7 +81,7 @@ All texts are in `hexhound/i18n.py`. JSON keys and ids never change with the lan
 | lnk | The command a Windows shortcut really runs |
 | apk | Android apps: suspicious combinations of permissions, hidden code, signature |
 | jar | Java programs: running commands, encrypted code, remote control |
-| email | Saved emails (`.eml`, and `.msg` from Outlook): false sender, SPF/DKIM/DMARC results, misleading links, and every attachment |
+| email | Saved emails (`.eml`, and `.msg` from Outlook): false sender, SPF/DKIM/DMARC results, misleading links, words typical of scams, and every attachment |
 | zip | ZIP, RAR and 7z, also inside Windows programs that extract themselves: programs, double extensions, password, bombs, and every file inside |
 | package | Linux packages (`.deb`, Arch), `.tar`, `.gz`, `.bz2`, `.xz` and `.zst`: dangerous install scripts, names that escape the folder, and every file inside |
 | secrets | Passwords, private keys, access keys and recovery codes in plain text |

@@ -1545,3 +1545,48 @@ def test_reputation_answers(no_key, monkeypatch, tmp_path):
     bazaar(monkeypatch, {"query_status": "hash_not_found"})
     report = core.analyze(f, online=True)
     assert report.risk == "low" and not report.incomplete
+
+
+def eml(sender="Shop <news@shop.example>", subject="News", body="Hello", kind="plain", **headers):
+    lines = [f"From: {sender}", "To: me@example.org", f"Subject: {subject}", "Date: Wed, 30 Dec 2026 10:00:00 +0000"]
+    lines += [f"{name.replace('_', '-')}: {value}" for name, value in headers.items()]
+    return "\n".join(lines + ["MIME-Version: 1.0", f"Content-Type: text/{kind}; charset=utf-8", "", body]).encode()
+
+
+URGENT = "Your account has been suspended. Verify your account within 24 hours."
+FAKE_COIN = "1" + "A" * 30
+
+
+@pytest.mark.parametrize("risk,key,mail", [
+    ("medium", "email.not_verified", eml(Authentication_Results="spf=fail (x) smtp.mailfrom=a.example; dkim=none; dmarc=none; compauth=fail reason=001")),
+    ("medium", "email.not_verified", eml(Authentication_Results="mx.example; spf=softfail; dkim=none; dmarc=none")),
+    ("low", "email.checks", eml(Authentication_Results="spf=pass (x) smtp.mailfrom=a.example; dkim=pass; dmarc=pass action=none; compauth=pass")),
+    ("medium", "email.no_address", eml("Alert <alert@parcel086131>")),
+    ("medium", "email.odd_words", eml(subject="Your \u041ficrosoft acc\u043eunt")),
+    ("medium", "email.free_sender", eml("Bonus <a@xyz123.onmicrosoft.com>", body="https://other.example/x")),
+    ("low", None, eml("App <noreply@app.firebaseapp.com>", body="https://app.firebaseapp.com/verify?x=1")),
+    ("medium", "email.filler", eml(body="a1b2" * 40)),
+    ("medium", "email.cloud_page", eml(body="https://storage.googleapis.com/bucket/x.html")),
+    ("medium", "email.pressure", eml("Support <someone@gmail.com>", body=URGENT)),
+    ("low", "email.pressure", eml(body=URGENT)),
+    ("low", None, eml(body="Follow us https://bit.ly/x", Authentication_Results="mx.example; dmarc=pass")),
+    ("medium", "email.easy_money", eml("Mr X <x@gmail.com>", body="I am a widow. An inheritance of 5 million dollars, you are the beneficiary.")),
+    ("medium", "email.blackmail", eml(body=f"I recorded you with your camera on a porn site. Pay bitcoin to {FAKE_COIN}")),
+    ("low", None, eml(body="The price of bitcoin rose. My camera is new.")),
+    ("low", None, eml(body="http://cgi.shop.example/x/api.dll?ViewItem")),
+])
+def test_signs_of_scams_in_emails(tmp_path, risk, key, mail):
+    f = tmp_path / "a.eml"
+    f.write_bytes(mail)
+    report = core.analyze(f)
+    keys = {x.key: x.severity for x in report.findings}
+    assert report.risk == risk and (key is None or key in keys), keys
+
+
+def test_words_of_scams_do_not_block_the_analysis(tmp_path):
+    f = tmp_path / "a.eml"
+    for text in ("account " * 40000, "you have " * 40000, "sie haben " * 40000, "a1" * 200000, "usd 1.1" * 50000, "conta a " * 40000):
+        f.write_bytes(eml(body=text))
+        start = time.monotonic()
+        core.analyze(f)
+        assert time.monotonic() - start < 5, text[:10]

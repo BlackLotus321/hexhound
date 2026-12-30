@@ -81,7 +81,7 @@ Todos os textos estão em `hexhound/i18n.py`. As chaves e os ids do JSON não mu
 | lnk | O comando que um atalho Windows executa mesmo |
 | apk | Apps Android: combinações suspeitas de permissões, código escondido, assinatura |
 | jar | Programas Java: executar comandos, código cifrado, controlo remoto |
-| email | Emails guardados (`.eml`, e `.msg` do Outlook): remetente falso, resultados de SPF/DKIM/DMARC, links enganadores e cada anexo |
+| email | Emails guardados (`.eml`, e `.msg` do Outlook): remetente falso, resultados de SPF/DKIM/DMARC, links enganadores, palavras típicas de burlas e cada anexo |
 | zip | ZIP, RAR e 7z, também dentro de programas Windows que se extraem sozinhos: programas, extensões duplas, palavra-passe, bombas e cada ficheiro lá dentro |
 | pacote | Pacotes Linux (`.deb`, Arch), `.tar`, `.gz`, `.bz2`, `.xz` e `.zst`: scripts de instalação perigosos, nomes que fogem da pasta e cada ficheiro lá dentro |
 | segredos | Palavras-passe, chaves privadas, chaves de acesso e códigos de recuperação à vista |
