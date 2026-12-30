@@ -203,6 +203,9 @@ def _run_modules(sample, report, selected, online, location):
             run.state = "error"
             run.note = run.note or (f"{location}: " if location else "") + note[:200]
         for finding in findings or []:
+            # Web pages in an app come with scripts, and Android does not run Windows programs.
+            if location and finding.key == "zip.programs" and report.file_type in APPS:
+                finding.severity = "info"
             if location and finding.key == "type.entropy":
                 continue
             finding.location = location

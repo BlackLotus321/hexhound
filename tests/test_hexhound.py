@@ -1590,3 +1590,19 @@ def test_words_of_scams_do_not_block_the_analysis(tmp_path):
         start = time.monotonic()
         core.analyze(f)
         assert time.monotonic() - start < 5, text[:10]
+
+
+def test_web_pages_inside_an_app(scan):
+    page = make_zip({"index.html": "<p>hi</p>", "app.js": "var a = 1;"})
+    risk, keys = scan("a.apk", apk(*permission("INTERNET"), LAUNCHER, files={"assets/page.zip": page}))
+    assert risk == "low" and "zip.programs" in keys
+
+
+@pytest.mark.parametrize("elements,risk", [
+    ([LAUNCHER], "medium"),  # an open tool that asks for everything, with its icon in sight
+    ([], "high"),  # the same access, hidden from the user
+])
+def test_apps_that_read_messages_and_notifications(scan, elements, risk):
+    asks = permission("INTERNET", "READ_SMS", "SEND_SMS", "REQUEST_INSTALL_PACKAGES")
+    listener = ("service", ".Helper", "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE")
+    assert scan("a.apk", apk(*asks, listener, *elements))[0] == risk

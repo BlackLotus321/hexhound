@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.7
+
+- Android: fewer false alarms, measured with 40 open source apps. Reading SMS and notifications no longer counts twice, and web pages kept in an app are not reported as programs.
+
 ## 0.9.6
 
 - Emails: many more signs of phishing, found with thousands of real scams: senders without a real address, free trial senders, cloud storage links, filler text, letters from other alphabets, and words of haste, prizes, easy money and blackmail in several languages. These words only count together with other signs.

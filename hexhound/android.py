@@ -138,13 +138,13 @@ def rate_manifest(manifest, carries_app):
     if has("SEND_SMS") and not messaging_app:
         add("low", "apk.sends_sms", "T1582")
     if notifications:
-        add("medium" if reads_sms and not messaging_app else "low", "apk.notifications", "T1517")
+        add("low", "apk.notifications", "T1517")  # with SMS too, it is the same danger: reading codes
     if admin:
         add("medium" if accessibility or reads_sms else "low", "apk.admin", "T1626.001")
     if installs and carries_app:
         add("high", "apk.dropper", "T1544")
     elif installs and (accessibility or reads_sms):
-        add("medium", "apk.installs", "T1544")
+        add("medium" if accessibility else "low", "apk.installs", "T1544")
     has_icon = any(c.endswith((".LAUNCHER", ".LEANBACK_LAUNCHER")) for c in manifest.categories)
     if not has_icon and (accessibility or reads_sms or admin):
         add("medium", "apk.no_icon", "T1628.001")
