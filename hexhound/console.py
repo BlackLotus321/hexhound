@@ -212,6 +212,13 @@ class Console(cmd.Cmd):
         self.online = value in YES
         ui.success(t("console.online_on" if self.online else "console.online_off"))
 
+    def do_key(self, line):
+        from .cli import malwarebazaar_key
+        value = line.strip().lower() or "on"
+        if value not in YES | NO:
+            return self._usage("key")
+        malwarebazaar_key("on" if value in YES else "off")
+
     def do_rules(self, _):
         ui.table((t("col.rule"), t("col.severity"), t("col.title")),
                  [(name, t(f"severity.{severity}"), rule_text(meta, "title") or name)

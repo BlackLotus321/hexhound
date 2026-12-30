@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import VERSION, background, core, desktop, i18n, trust, ui, watch
+from . import VERSION, background, core, desktop, detectors, i18n, keys, trust, ui, watch
 from .html_report import render
 from .i18n import HexHoundError, t
 
@@ -27,6 +27,7 @@ def build_parser():
     options.add_argument("-r", "--recursive", action="store_true", help=t("cli.recursive"))
     options.add_argument("-v", "--verbose", action="store_true", help=t("cli.verbose"))
     options.add_argument("--online", action="store_true", help=t("cli.online"))
+    options.add_argument("--key", choices=("on", "off"), help=t("cli.key"))
     options.add_argument("--json", metavar="FILE", help=t("cli.json"))
     options.add_argument("--html", metavar="FILE", help=t("cli.html"))
     options.add_argument("--open", action="store_true", help=t("cli.open"))
@@ -120,6 +121,33 @@ def compare_hash(path, expected):
     return 2
 
 
+def malwarebazaar_key(state):
+    """Asks for the key, tries it and saves it, or forgets it."""
+    try:
+        if state == "off":
+            keys.remove()
+            ui.success(t("key.removed"))
+            return 0
+        ui.info(t("key.where"))
+        try:
+            key = keys.check(keys.ask(t("key.ask")))
+        except EOFError:
+            raise HexHoundError("error.not_a_key") from None
+        try:
+            detectors.ask_malwarebazaar("0" * 64, key)
+            ui.success(t("key.works"))
+        except HexHoundError as e:
+            if e.key != "error.no_connection":
+                raise
+            ui.info(t("key.not_tried"))
+        keys.save(key)
+        ui.success(t("key.saved", path=keys.path()))
+        return 0
+    except (OSError, HexHoundError) as e:
+        ui.error(e)
+        return 3
+
+
 def dolphin_menu(state):
     try:
         if state == "on":
@@ -143,6 +171,8 @@ def main():
     parser = build_parser()
     args = parser.parse_args()
 
+    if args.key:
+        return malwarebazaar_key(args.key)
     if args.dolphin:
         return dolphin_menu(args.dolphin)
     if args.background:

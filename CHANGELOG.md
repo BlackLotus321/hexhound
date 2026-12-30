@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.5
+
+- `--key on` asks for the MalwareBazaar key, tries it and saves it. Before, it had to be set by hand in every terminal.
+- Clear messages when the key is refused or there is no connection.
+
 ## 0.9.4
 
 - Files up to 300 MB are analyzed (emails up to 100 MB).

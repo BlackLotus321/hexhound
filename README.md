@@ -87,7 +87,7 @@ All texts are in `hexhound/i18n.py`. JSON keys and ids never change with the lan
 | secrets | Passwords, private keys, access keys and recovery codes in plain text |
 | reputation | Hash on MalwareBazaar, only with `--online` |
 
-To use reputation, create a key at https://auth.abuse.ch and set `ABUSECH_AUTH_KEY`. Only the SHA-256 hash is sent. Check the abuse.ch terms before commercial use.
+To use reputation, create a free key at https://auth.abuse.ch and run `hexhound --key on`, which asks for it, tries it and saves it for your user only. `hexhound --key off` forgets it. The variable `ABUSECH_AUTH_KEY` also works. Only the SHA-256 hash is sent. Check the abuse.ch terms before commercial use.
 
 Without a key, the HTML report has a link to the VirusTotal page of each file, and the terminal shows it for medium and high risk. HexHound never opens it by itself, and the address only carries the SHA-256. If VirusTotal does not know the file, that does not mean it is safe. Do not upload private files there. Files with passwords or keys have no link.
 

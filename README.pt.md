@@ -87,7 +87,7 @@ Todos os textos estão em `hexhound/i18n.py`. As chaves e os ids do JSON não mu
 | segredos | Palavras-passe, chaves privadas, chaves de acesso e códigos de recuperação à vista |
 | reputacao | Hash no MalwareBazaar, só com `--online` |
 
-Para usar a reputação, cria uma chave em https://auth.abuse.ch e define `ABUSECH_AUTH_KEY`. Só o hash SHA-256 é enviado. Confirma os termos da abuse.ch antes de uso comercial.
+Para usar a reputação, cria uma chave gratuita em https://auth.abuse.ch e corre `hexhound --key on`, que a pede, experimenta e guarda só para o teu utilizador. `hexhound --key off` esquece-a. A variável `ABUSECH_AUTH_KEY` também funciona. Só o hash SHA-256 é enviado. Confirma os termos da abuse.ch antes de uso comercial.
 
 Sem chave, o relatório HTML tem um link para a página de cada ficheiro no VirusTotal, e o terminal mostra-o nos riscos médio e alto. O HexHound nunca o abre sozinho, e o endereço só leva o SHA-256. Se o VirusTotal não conhecer o ficheiro, isso não quer dizer que seja seguro. Não envies ficheiros privados para lá. Os ficheiros com palavras-passe ou chaves não têm link.
 

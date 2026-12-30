@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.error
 import zipfile
 import zlib
 from base64 import b64encode
@@ -25,7 +26,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from hexhound import archives, background, core, desktop, detectors, i18n, programs, trust, ui, watch  # noqa: E402
+from hexhound import archives, background, core, desktop, detectors, i18n, keys, programs, trust, ui, watch  # noqa: E402
 from hexhound.android import parse_manifest  # noqa: E402
 from hexhound.console import Console  # noqa: E402
 from hexhound.html_report import render  # noqa: E402
@@ -1480,3 +1481,67 @@ def test_emails_have_a_smaller_limit(tmp_path, monkeypatch):
         core.analyze(f)
     f.write_text("fine " * 1000)
     assert core.analyze(f).risk == "low"
+
+
+GOOD_KEY = "0123456789abcdef" * 3
+
+
+@pytest.fixture
+def no_key(tmp_path, monkeypatch):
+    monkeypatch.delenv("ABUSECH_AUTH_KEY", raising=False)
+    monkeypatch.setattr(keys, "config_file", lambda: tmp_path / "hexhound" / "config.json")
+
+
+def bazaar(monkeypatch, answer):
+    """A pretend MalwareBazaar. Returns the requests it received."""
+    received = []
+
+    def reply(request, timeout):
+        received.append(request)
+        if isinstance(answer, Exception):
+            raise answer
+        return io.BytesIO(json.dumps(answer).encode())
+
+    monkeypatch.setattr(detectors.urllib.request, "urlopen", reply)
+    return received
+
+
+def test_key_is_tried_and_saved_for_the_user_only(no_key, monkeypatch, capsys):
+    from hexhound.cli import malwarebazaar_key
+    received = bazaar(monkeypatch, {"query_status": "hash_not_found"})
+    monkeypatch.setattr(keys, "ask", lambda prompt: f"  {GOOD_KEY}\n")
+    assert malwarebazaar_key("on") == 0 and keys.load() == GOOD_KEY
+    assert received[0].get_header("Auth-key") == GOOD_KEY
+    if os.name != "nt":
+        assert keys.path().stat().st_mode & 0o777 == 0o600
+    assert GOOD_KEY not in "".join(capsys.readouterr())
+    assert malwarebazaar_key("off") == 0 and not keys.load()
+
+
+@pytest.mark.parametrize("typed,answer,saved", [
+    ("export ABUSECH_AUTH_KEY", {"query_status": "ok"}, False),
+    ("", {"query_status": "ok"}, False),
+    (GOOD_KEY, {"query_status": "unknown_auth_key"}, False),
+    (GOOD_KEY, urllib.error.HTTPError("", 401, "Unauthorized", {}, None), False),
+    (GOOD_KEY, urllib.error.HTTPError("", 500, "Broken", {}, None), False),
+    (GOOD_KEY, urllib.error.URLError("no network"), True),
+])
+def test_wrong_keys_are_not_saved(no_key, monkeypatch, capsys, typed, answer, saved):
+    from hexhound.cli import malwarebazaar_key
+    bazaar(monkeypatch, answer)
+    monkeypatch.setattr(keys, "ask", lambda prompt: typed)
+    assert malwarebazaar_key("on") == (0 if saved else 3)
+    assert bool(keys.load()) == saved and GOOD_KEY not in "".join(capsys.readouterr())
+
+
+def test_reputation_answers(no_key, monkeypatch, tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_text("fine")
+    assert "--key on" in core.analyze(f, online=True).runs["reputation"].note
+    monkeypatch.setenv("ABUSECH_AUTH_KEY", GOOD_KEY)
+    received = bazaar(monkeypatch, {"query_status": "ok", "data": [{"signature": "Example"}]})
+    report = core.analyze(f, online=True)
+    assert report.risk == "high" and received[0].data == b"query=get_info&hash=" + report.sha256.encode()
+    bazaar(monkeypatch, {"query_status": "hash_not_found"})
+    report = core.analyze(f, online=True)
+    assert report.risk == "low" and not report.incomplete

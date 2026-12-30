@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 import warnings
@@ -17,7 +18,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-from . import archives, i18n, outlook, programs
+from . import archives, i18n, keys, outlook, programs
 from .i18n import HexHoundError
 
 RULES_DIR = Path(__file__).resolve().parent / "rules"
@@ -577,17 +578,34 @@ def check_zip(sample):
     return findings
 
 
-def check_reputation(sample):
-    key = os.environ.get("ABUSECH_AUTH_KEY")
-    if not key:
-        raise HexHoundError("error.no_key")
+def ask_malwarebazaar(sha256, key):
+    """(status, answer) about a hash. Only the hash is sent."""
     request = urllib.request.Request(
         "https://mb-api.abuse.ch/api/v1/",
-        data=urllib.parse.urlencode({"query": "get_info", "hash": sample.sha256}).encode(),
+        data=urllib.parse.urlencode({"query": "get_info", "hash": sha256}).encode(),
         headers={"Auth-Key": key, "User-Agent": "HexHound"})
-    with urllib.request.urlopen(request, timeout=15) as response:
-        body = json.loads(response.read(2_000_000))
-    status = body.get("query_status")
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            body = json.loads(response.read(2_000_000))
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise HexHoundError("error.bad_key") from None
+        raise HexHoundError("error.bad_answer", status=f"HTTP {e.code}") from None
+    except OSError:  # no connection, or too slow
+        raise HexHoundError("error.no_connection") from None
+    except ValueError:
+        raise HexHoundError("error.bad_answer", status="?") from None
+    status = str(body.get("query_status") if isinstance(body, dict) else "?")
+    if "auth" in status or "api_key" in status:
+        raise HexHoundError("error.bad_key")
+    return status, body
+
+
+def check_reputation(sample):
+    key = keys.load()
+    if not key:
+        raise HexHoundError("error.no_key")
+    status, body = ask_malwarebazaar(sample.sha256, key)
     if status == "hash_not_found":
         return [Finding("info", "reputation", "reputation.unknown")]
     if status != "ok":
