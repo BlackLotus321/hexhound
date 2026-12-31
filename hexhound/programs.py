@@ -77,6 +77,38 @@ def signature_matches(pe, data):
     return False
 
 
+def dotnet_behaviors(data, level):
+    """.NET programs do not declare the functions they use, but keep their names in the file."""
+    def names(*options):
+        return [n for n in options if b"\0" + n.encode() + b"\0" in data]
+
+    found = []
+    writes = names("WriteProcessMemory", "NtWriteVirtualMemory", "ZwWriteVirtualMemory")
+    threads = names("CreateRemoteThread", "QueueUserAPC", "RtlCreateUserThread")
+    contexts = names("SetThreadContext", "Wow64SetThreadContext", "NtUnmapViewOfSection", "ZwUnmapViewOfSection")
+    strong = "low" if level == "low" else "high"
+    if writes and contexts:
+        found.append((strong, "pe.hollowing", {"names": ", ".join(writes + contexts)}, "T1055.012"))
+    elif writes and threads and names("VirtualAllocEx"):
+        found.append((strong, "pe.injection", {"names": ", ".join(["VirtualAllocEx"] + writes + threads)}, "T1055"))
+    keys = names("GetAsyncKeyState", "SetWindowsHookEx", "SetWindowsHookExA", "SetWindowsHookExW")
+    text = names("ToUnicodeEx", "ToUnicode", "GetKeyboardState")
+    window = names("GetForegroundWindow", "GetWindowText", "GetWindowTextA", "GetWindowTextW")
+    if keys and text and len(window) >= 2:
+        found.append((level, "pe.keylogging", {"names": ", ".join(keys + text + window)}, "T1056.001"))
+    camera = names("capGetDriverDescriptionA", "capGetDriverDescriptionW", "capCreateCaptureWindowA",
+                   "capCreateCaptureWindowW")
+    if camera and names("TcpClient", "Socket", "NetworkStream", "WebClient"):
+        found.append((level, "pe.camera", {"names": ", ".join(camera)}, "T1125"))
+    critical = names("NtSetInformationProcess", "RtlSetProcessIsCritical")
+    if critical:
+        found.append((level, "pe.critical_process", {"names": ", ".join(critical)}, "T1562"))
+    if names("TcpClient", "Socket", "NetworkStream") and names("Process") and (
+            "cmd.exe".encode("utf-16-le") in data.lower()):
+        found.append((level, "pe.remote_commands", {"names": ".NET"}, "T1059.003"))
+    return found
+
+
 def behaviors(pe, data, signed):
     """[(severity, key, values, MITRE technique)]. A genuine signature lowers them, as it says who answers for it."""
     functions, libraries, count = imported_functions(pe)
@@ -104,6 +136,8 @@ def behaviors(pe, data, signed):
     if len(tools) >= 2:
         found.append((level, "pe.avoids_analysis", {"names": ", ".join(tools[:5])}, "T1497.001"))
     is_dotnet = len(pe.OPTIONAL_HEADER.DATA_DIRECTORY) > 14 and pe.OPTIONAL_HEADER.DATA_DIRECTORY[14].Size
+    if is_dotnet:
+        found += dotnet_behaviors(data, level)
     is_upx = any(s.Name.startswith(b"UPX") for s in pe.sections)
     if 0 < count <= 12 and {"LoadLibrary", "GetProcAddress"} <= functions and not is_dotnet and not is_upx:
         found.append((level, "pe.hidden_functions", {"count": count}, "T1027.007"))

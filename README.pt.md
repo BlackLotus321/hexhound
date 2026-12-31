@@ -77,7 +77,7 @@ Todos os textos estão em `hexhound/i18n.py`. As chaves e os ids do JSON não mu
 | yara | Regras da pasta `hexhound/rules/` |
 | office | Macros, conteúdo remoto, DDE e programas escondidos, em Office e LibreOffice (`.ods`, `.odt`, `.odp`) |
 | pdf | JavaScript, ações automáticas, `/Launch`, anexos |
-| pe | Programas Windows: empacotamento, injeção de código, registo de teclas, carregadores .NET escondidos, controladores (drivers), assinaturas de teste e copiadas, programas escondidos lá dentro, comandos à distância, serviços, fugir à análise |
+| pe | Programas Windows: empacotamento, injeção de código, registo de teclas, o que os programas .NET podem fazer, controladores (drivers), assinaturas de teste e copiadas, programas escondidos lá dentro, comandos à distância, serviços, fugir à análise |
 | lnk | O comando que um atalho Windows executa mesmo |
 | apk | Apps Android: combinações suspeitas de permissões, código escondido, assinatura |
 | jar | Programas Java: executar comandos, código cifrado, controlo remoto |
@@ -136,9 +136,10 @@ Medidos em dezembro de 2026, contando risco médio e alto como alarme:
 | 4150 emails legítimos, de 2002 | 0,7% de falsos alarmes |
 | 3455 programas e bibliotecas Windows legítimos | 1,4% de falsos alarmes, 2 deles altos |
 | 40 apps Android de código aberto | 7 médios, nenhum alto: leem SMS ou controlam o ecrã |
+| 14 amostras recentes do MalwareBazaar: 9 programas Windows e 5 apps Android | 10 apanhadas |
 | 65 programas dos exercícios do *Practical Malware Analysis* | 30 apanhados |
 
-Os emails de burlas vêm da coleção [phishing_pot](https://github.com/rf-peixoto/phishing_pot), que também tem publicidade enganosa, e os legítimos do SpamAssassin. Os exercícios são amostras antigas, feitas para ensinar. **O HexHound ainda não foi medido com malware recente**, por isso não tomes estes números como a taxa de deteção no dia a dia.
+Os emails de burlas vêm da coleção [phishing_pot](https://github.com/rf-peixoto/phishing_pot), que também tem publicidade enganosa, e os legítimos do SpamAssassin. Os exercícios são amostras antigas, feitas para ensinar. As amostras recentes foram testadas com a versão 1.0.0; duas das quatro que escaparam eram programas .NET, que a 1.0.1 observa com mais atenção. **Catorze amostras são poucas para dar uma taxa de deteção**, por isso não contes com o HexHound para apanhar tudo.
 
 ## Limites
 

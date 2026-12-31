@@ -77,7 +77,7 @@ All texts are in `hexhound/i18n.py`. JSON keys and ids never change with the lan
 | yara | Rules in `hexhound/rules/` |
 | office | Macros, remote content, DDE and hidden programs, in Office and LibreOffice (`.ods`, `.odt`, `.odp`) |
 | pdf | JavaScript, automatic actions, `/Launch`, attachments |
-| pe | Windows programs: packing, code injection, keylogging, hidden .NET loaders, drivers, test and copied signatures, programs hidden inside, remote commands, services, hiding from analysis |
+| pe | Windows programs: packing, code injection, keylogging, what .NET programs can do, drivers, test and copied signatures, programs hidden inside, remote commands, services, hiding from analysis |
 | lnk | The command a Windows shortcut really runs |
 | apk | Android apps: suspicious combinations of permissions, hidden code, signature |
 | jar | Java programs: running commands, encrypted code, remote control |
@@ -136,9 +136,10 @@ Measured in December 2026, counting medium and high risk as an alarm:
 | 4,150 legitimate emails, from 2002 | 0.7% false alarms |
 | 3,455 legitimate Windows programs and libraries | 1.4% false alarms, 2 of them high |
 | 40 open source Android apps | 7 medium, none high: they read SMS or control the screen |
+| 14 recent samples from MalwareBazaar: 9 Windows programs and 5 Android apps | 10 caught |
 | 65 programs of the *Practical Malware Analysis* labs | 30 caught |
 
-The scam emails come from [phishing_pot](https://github.com/rf-peixoto/phishing_pot), which also has misleading advertising, and the legitimate ones from SpamAssassin. The labs are old teaching samples. **HexHound has not been measured with recent malware yet**, so do not take these numbers as its detection rate in real life.
+The scam emails come from [phishing_pot](https://github.com/rf-peixoto/phishing_pot), which also has misleading advertising, and the legitimate ones from SpamAssassin. The labs are old teaching samples. The recent samples were tested with version 1.0.0; two of the four missed were .NET programs, which 1.0.1 looks at more closely. **Fourteen samples are too few to give a detection rate**, so do not count on HexHound to catch everything.
 
 ## Limits
 

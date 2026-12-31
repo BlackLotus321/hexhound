@@ -1314,6 +1314,8 @@ def _build_pe(imports, subsystem, signature, extra):
     section = bytes(tables) + b"\0" * (-len(tables) % 0x200)
     directories = [(0, 0)] * 16
     directories[1] = 0x1000, 20 * (len(imports) + 1)
+    if "mscoree.dll" in imports:
+        directories[14] = 0x1000, 72
     end = 0x200 + len(section) + len(extra)
     if signature:
         directories[4] = end, len(signature) + 8
@@ -1606,3 +1608,28 @@ def test_apps_that_read_messages_and_notifications(scan, elements, risk):
     asks = permission("INTERNET", "READ_SMS", "SEND_SMS", "REQUEST_INSTALL_PACKAGES")
     listener = ("service", ".Helper", "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE")
     assert scan("a.apk", apk(*asks, listener, *elements))[0] == risk
+
+
+NET = {"mscoree.dll": ["_CorExeMain"]}
+
+
+@pytest.mark.parametrize("names,text,risk,key", [
+    ("VirtualAllocEx WriteProcessMemory CreateRemoteThread", "", "medium", "pe.injection"),
+    ("WriteProcessMemory Wow64SetThreadContext", "", "medium", "pe.hollowing"),
+    ("GetAsyncKeyState GetKeyboardState GetForegroundWindow GetWindowTextA", "", "medium", "pe.keylogging"),
+    ("capGetDriverDescriptionA TcpClient", "", "medium", "pe.camera"),
+    ("RtlSetProcessIsCritical", "", "medium", "pe.critical_process"),
+    ("TcpClient Process", "cmd.exe", "medium", "pe.remote_commands"),
+    ("TcpClient Process RegistryKey", "", "low", None),
+    ("GetAsyncKeyState", "", "low", None),
+    ("GetForegroundWindow GetWindowText WebClient", "", "low", None),
+    ("GetAsyncKeyState ToUnicodeEx GetForegroundWindow GetWindowTextA capGetDriverDescriptionA TcpClient "
+     "NtSetInformationProcess", "", "high", "pe.keylogging"),
+])
+def test_dotnet_programs(tmp_path, names, text, risk, key):
+    f = tmp_path / "a.exe"
+    methods = b"\0" + names.replace(" ", "\0").encode() + b"\0" + text.encode("utf-16-le")
+    f.write_bytes(pe_file(imports=NET, extra=methods))
+    report = core.analyze(f)
+    assert report.risk == risk and not report.incomplete, [x.key for x in report.findings]
+    assert key is None or key in {x.key for x in report.findings}

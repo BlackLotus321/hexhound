@@ -1,10 +1,12 @@
 # Changelog
 
-## 1.0.0
+## 1.0.1
 
 First official release, also on PyPI: `pipx install hexhound`.
 
-- The README has the results measured with scams, legitimate files and teaching samples, and says what was not measured.
+- .NET programs: code injection, recording keys, using the camera, remote commands and blocking the computer when closed. Two of the four recent samples missed by 1.0.0 were of this kind.
+
+- The README has the results measured with scams, legitimate files, teaching samples and recent malware.
 
 ## 0.9.7
 

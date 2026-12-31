@@ -473,6 +473,16 @@ FINDINGS = {
         "pe.keylogging": ("Functions to record keystrokes", "{names}",
                           "Do not run it without checking its source."),
         "pe.downloads": ("Downloads files from the Internet", "URLDownloadToFile", ""),
+        "pe.camera": (
+            "Looks for a camera and uses the Internet",
+            "{names}. An old way to use the camera, common in programs that spy on people.",
+            "Do not run it without checking its source.",
+        ),
+        "pe.critical_process": (
+            "Can stop the computer if you close it",
+            "{names}. Malware uses this so that nobody ends it: Windows crashes when the program closes.",
+            "Do not run it without checking its source.",
+        ),
         "pe.broken_signature": (
             "Damaged digital signature",
             "The program says that it is signed, but the signature cannot be read. Common in programs packed to hide what they do.",
@@ -974,6 +984,16 @@ FINDINGS = {
                          "Não executes sem confirmar a origem."),
         "pe.keylogging": ("Funções para registar teclas", "{names}", "Não executes sem confirmar a origem."),
         "pe.downloads": ("Descarrega ficheiros da Internet", "URLDownloadToFile", ""),
+        "pe.camera": (
+            "Procura uma câmara e usa a internet",
+            "{names}. Uma forma antiga de usar a câmara, comum em programas que espiam pessoas.",
+            "Não executes sem confirmar a origem.",
+        ),
+        "pe.critical_process": (
+            "Pode bloquear o computador se o fechares",
+            "{names}. O malware usa isto para ninguém o terminar: o Windows vai abaixo quando o programa fecha.",
+            "Não executes sem confirmar a origem.",
+        ),
         "pe.broken_signature": (
             "Assinatura digital danificada",
             "O programa diz que está assinado, mas a assinatura não se consegue ler. Comum em programas empacotados para esconder o que fazem.",
