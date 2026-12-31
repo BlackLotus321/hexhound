@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0
+
+First official release, also on PyPI: `pipx install hexhound`.
+
+- The README has the results measured with scams, legitimate files and teaching samples, and says what was not measured.
+
 ## 0.9.7
 
 - Android: fewer false alarms, measured with 40 open source apps. Reading SMS and notifications no longer counts twice, and web pages kept in an app are not reported as programs.

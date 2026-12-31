@@ -16,6 +16,10 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
+      - name: Check that the release and the code have the same version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: test "$TAG" = "v$(python -c 'from hexhound import VERSION; print(VERSION)')"
       - run: python -m pip install build
       - run: python -m build
       - uses: actions/upload-artifact@v7

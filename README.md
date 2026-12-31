@@ -11,7 +11,7 @@ Analyzer for suspicious files, for the command line. It reads the file, **never 
 Needs Python 3.10 or newer. The simplest way is [pipx](https://pipx.pypa.io), which keeps HexHound apart from your other programs:
 
 ```bash
-pipx install git+https://github.com/BlackLotus321/hexhound
+pipx install hexhound
 ```
 
 To get pipx: `sudo pacman -S python-pipx` on Arch, `sudo apt install pipx` on Debian and Ubuntu, `brew install pipx` on macOS, `python -m pip install --user pipx` on Windows. If the command `hexhound` is not found afterwards, run `pipx ensurepath` and open a new terminal.
@@ -93,7 +93,7 @@ Without a key, the HTML report has a link to the VirusTotal page of each file, a
 
 ## Emails
 
-Save the message as an `.eml` file: in Thunderbird, File > Save As; in Gmail, the menu of the message > Download message. Do not open its links or attachments. HexHound opens nothing online and does not judge the text of the message, so a well written scam may get a low risk.
+Save the message as an `.eml` file: in Thunderbird, File > Save As; in Gmail, the menu of the message > Download message. Do not open its links or attachments. HexHound opens nothing online and looks only for signs and words typical of scams, so a well written one may get a low risk.
 
 ## Archives and packages
 
@@ -125,6 +125,20 @@ Put a `.yar` file in `~/.config/hexhound/rules/` (on Windows, `%APPDATA%\hexhoun
 pip install pytest
 python -m pytest
 ```
+
+## Measured results
+
+Measured in December 2026, counting medium and high risk as an alarm:
+
+| Set | Result |
+|---|---|
+| 3,000 scam emails, not used while writing the rules | 76% caught |
+| 4,150 legitimate emails, from 2002 | 0.7% false alarms |
+| 3,455 legitimate Windows programs and libraries | 1.4% false alarms, 2 of them high |
+| 40 open source Android apps | 7 medium, none high: they read SMS or control the screen |
+| 65 programs of the *Practical Malware Analysis* labs | 30 caught |
+
+The scam emails come from [phishing_pot](https://github.com/rf-peixoto/phishing_pot), which also has misleading advertising, and the legitimate ones from SpamAssassin. The labs are old teaching samples. **HexHound has not been measured with recent malware yet**, so do not take these numbers as its detection rate in real life.
 
 ## Limits
 

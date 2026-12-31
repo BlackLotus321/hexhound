@@ -11,7 +11,7 @@ Analisador de ficheiros suspeitos para a linha de comandos. Lê o ficheiro, **nu
 Precisa de Python 3.10 ou mais recente. A forma mais simples é o [pipx](https://pipx.pypa.io), que mantém o HexHound separado dos teus outros programas:
 
 ```bash
-pipx install git+https://github.com/BlackLotus321/hexhound
+pipx install hexhound
 ```
 
 Para teres o pipx: `sudo pacman -S python-pipx` em Arch, `sudo apt install pipx` em Debian e Ubuntu, `brew install pipx` em macOS, `python -m pip install --user pipx` em Windows. Se depois o comando `hexhound` não for encontrado, corre `pipx ensurepath` e abre um terminal novo.
@@ -93,7 +93,7 @@ Sem chave, o relatório HTML tem um link para a página de cada ficheiro no Viru
 
 ## Emails
 
-Guarda a mensagem como ficheiro `.eml`: no Thunderbird, Ficheiro > Guardar como; no Gmail, o menu da mensagem > Transferir mensagem. Não abras os links nem os anexos. O HexHound não abre nada online e não avalia o texto da mensagem, por isso uma burla bem escrita pode dar risco baixo.
+Guarda a mensagem como ficheiro `.eml`: no Thunderbird, Ficheiro > Guardar como; no Gmail, o menu da mensagem > Transferir mensagem. Não abras os links nem os anexos. O HexHound não abre nada online e procura só sinais e palavras típicas de burlas, por isso uma bem escrita pode dar risco baixo.
 
 ## Arquivos e pacotes
 
@@ -125,6 +125,20 @@ Põe um ficheiro `.yar` em `~/.config/hexhound/rules/` (em Windows, `%APPDATA%\h
 pip install pytest
 python -m pytest
 ```
+
+## Resultados medidos
+
+Medidos em dezembro de 2026, contando risco médio e alto como alarme:
+
+| Conjunto | Resultado |
+|---|---|
+| 3000 emails de burlas, não usados ao escrever as regras | 76% apanhados |
+| 4150 emails legítimos, de 2002 | 0,7% de falsos alarmes |
+| 3455 programas e bibliotecas Windows legítimos | 1,4% de falsos alarmes, 2 deles altos |
+| 40 apps Android de código aberto | 7 médios, nenhum alto: leem SMS ou controlam o ecrã |
+| 65 programas dos exercícios do *Practical Malware Analysis* | 30 apanhados |
+
+Os emails de burlas vêm da coleção [phishing_pot](https://github.com/rf-peixoto/phishing_pot), que também tem publicidade enganosa, e os legítimos do SpamAssassin. Os exercícios são amostras antigas, feitas para ensinar. **O HexHound ainda não foi medido com malware recente**, por isso não tomes estes números como a taxa de deteção no dia a dia.
 
 ## Limites
 
